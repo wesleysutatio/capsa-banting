@@ -1,0 +1,208 @@
+// End-to-end check of the server. Start it first: npx wrangler dev --port 8787
+// Then: node test/online.mjs [ws://localhost:8787]
+import assert from 'node:assert/strict';
+import { legalPlays } from '../public/shared/match.js';
+
+const BASE = process.argv[2] || 'ws://localhost:8787';
+const uniq = Date.now().toString(36).slice(-5);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+class Sock {
+  constructor(path) {
+    this.log = [];
+    this.wait = [];
+    this.ws = new WebSocket(BASE + path);
+    this.ready = new Promise((r) => { this.ws.onopen = r; });
+    this.ping = setInterval(() => this.ws.readyState === 1 && this.ws.send('ping'), 3000);
+    this.ws.onclose = () => clearInterval(this.ping);
+    this.ws.onmessage = (e) => {
+      if (e.data === 'pong') return;
+      const m = JSON.parse(e.data);
+      this.log.push(m);
+      if (m.t === 'state') this.state = m;
+      if (m.t === 'social') this.social = m;
+      this.onmsg?.(m);
+      this.wait = this.wait.filter((w) => !(w.ok(m) && (w.done(m), true)));
+    };
+  }
+  async send(m) { await this.ready; this.ws.send(JSON.stringify(m)); }
+  next(ok, ms = 8000) {
+    return new Promise((done, bad) => {
+      const t = setTimeout(() => bad(new Error('timeout waiting for ' + ok)), ms);
+      this.wait.push({ ok, done: (m) => { clearTimeout(t); done(m); } });
+    });
+  }
+  async ask(m, ok) { const p = this.next(ok); await this.send(m); return p; }
+  close() { clearInterval(this.ping); this.ws.close(); }
+}
+const type = (t) => (m) => m.t === t;
+
+async function player(name) {
+  const h = new Sock('/ws/hub');
+  const { me } = await h.ask({ t: 'register', name, avatar: 'fox' }, type('welcome'));
+  return Object.assign(h, { me });
+}
+async function sit(p, code) {
+  p.room = new Sock('/ws/room/' + code);
+  await p.room.ask({ t: 'hello', token: p.me.token }, (m) => m.t === 'state' || m.t === 'closed');
+  return p.room;
+}
+const legal = (st) => legalPlays({ ...st.match, hands: { [st.me]: st.match.hand } }, st.me);
+function auto(r, stop = () => false) {
+  const act = () => {
+    const st = r.state;
+    if (st.phase !== 'playing' || st.match.turn !== st.me || stop(st)) return;
+    const l = legal(st);
+    r.send(l.length ? { t: 'play', cards: l[0].cards } : { t: 'pass' });
+  };
+  r.onmsg = (m) => m.t === 'state' && act();
+  act();
+}
+const step = (s) => console.log('ok  ' + s);
+
+const tests = {
+  async accounts() {
+    const a = await player('Ani ' + uniq);
+    const dup = await new Sock('/ws/hub').ask({ t: 'register', name: 'ANI ' + uniq }, type('error'));
+    assert.match(dup.text, /taken/);
+    for (const bad of ['x', '1234', '<b>hi</b>', 'a'.repeat(20)]) {
+      assert.match((await new Sock('/ws/hub').ask({ t: 'register', name: bad }, type('error'))).text, /2 to 14/);
+    }
+    const again = await new Sock('/ws/hub').ask({ t: 'recover', token: a.me.token.replace(/(.{4})/g, '$1-').toLowerCase() }, type('welcome'));
+    assert.equal(again.me.id, a.me.id);
+    await new Sock('/ws/hub').ask({ t: 'hello', token: 'AAAAAAAAAAAAAAAA' }, type('unknown'));
+    step('unique names, IDs and recovery codes');
+  },
+
+  async fullMatch() {
+    const ps = await Promise.all(['Bo', 'Ci', 'Di', 'Ed'].map((n) => player(n + ' ' + uniq)));
+    const [a, b, c, d] = ps;
+    const { code } = await a.ask({ t: 'create', n: 4, rules: { timer: 10, triple: false } }, type('room'));
+    const ra = await sit(a, code);
+    assert.match((await a.ask({ t: 'invite', id: b.me.id }, type('error'))).text, /only invite your friends/);
+    const got = b.next((m) => m.t === 'social' && m.requests.length);
+    await a.send({ t: 'add', who: '#' + b.me.id });
+    await got;
+    await a.ask({ t: 'add', who: b.me.name }, type('note'));
+    const pal = a.next((m) => m.t === 'social' && m.friends.length === 1);
+    await b.send({ t: 'accept', id: a.me.id });
+    await pal;
+    const inv = b.next(type('invite'));
+    await a.send({ t: 'invite', id: b.me.id });
+    assert.equal((await inv).room, code);
+    step('friend request, accept and invite');
+
+    const pal2 = c.next((m) => m.t === 'social' && m.friends.length === 1);
+    await sit(b, code);
+    await sit(c, code);
+    await pal2;
+    step('joining by link makes you friends with the host');
+    const started = Promise.all(ps.slice(0, 3).map((p) => p.room.next((m) => m.phase === 'playing')));
+    await sit(d, code);
+    await started;
+    await sleep(100);
+    const hands = ps.map((p) => p.room.state.match.hand);
+    assert.equal(new Set(hands.flat()).size, 52);
+    for (const p of ps) {
+      assert.equal(p.room.state.match.hand.length, 13);
+      assert.equal(p.room.state.match.hands, undefined);
+      assert.equal(p.room.state.match.leftover, null);
+    }
+    step('starts by itself, 13 cards each, nobody can see another hand');
+
+    const other = await player('Fi ' + uniq);
+    assert.equal((await sit(other, code)).log.at(-1).t, 'closed');
+    const turn = ps.find((p) => p.room.state.match.turn !== p.room.state.me);
+    assert.match((await turn.room.ask({ t: 'play', cards: [turn.room.state.match.hand[0]] }, type('error'))).text, /not your turn/);
+    await b.room.send({ t: 'rules', rules: { bomb: false } });
+    const pend = await ra.ask({ t: 'rules', rules: { timer: 20, bomb: false } }, (m) => m.t === 'state' && m.pending);
+    assert.equal(pend.rules.bomb, true);
+    assert.equal(pend.pending.bomb, false);
+    const heard = d.room.next(type('chat'));
+    await a.room.send({ t: 'chat', text: '  hello <b>all</b> ' });
+    assert.equal((await heard).line.text, 'hello <b>all</b>');
+    step('only the host changes rules, and only for the next game; chat works');
+
+    const over = Promise.all(ps.map((p) => p.room.next((m) => m.t === 'state' && m.last && m.phase === 'lobby', 30000)));
+    ps.forEach((p) => auto(p.room));
+    const [end] = await over;
+    assert.equal(end.last.places.length, 4);
+    assert.equal(end.last.places.slice(0, 3).every((x) => !x.left.length), true);
+    assert.ok(end.last.places[3].left.length);
+    assert.equal(end.rules.bomb, false);
+    assert.equal(end.pending, null);
+    step('match plays to 4th place and the new rules are active');
+
+    ps.forEach((p) => { p.room.onmsg = null; });
+    const re = Promise.all(ps.map((p) => p.room.next((m) => m.phase === 'playing')));
+    for (const p of ps) await p.room.send({ t: 'again' });
+    await re;
+    step('Play again starts a new match at the same table');
+    ps.forEach((p) => p.room.send({ t: 'leave' }));
+    const s = await a.next((m) => m.t === 'social' && !m.room);
+    assert.equal(s.room, null);
+    [...ps, other].forEach((p) => { p.close(); p.room.close(); });
+    step('leaving closes the table');
+  },
+
+  async timerRunsOut() {
+    const [a, b] = await Promise.all(['Gu', 'Hu'].map((n) => player(n + ' ' + uniq)));
+    const { code } = await a.ask({ t: 'create', n: 2, rules: { timer: 10 } }, type('room'));
+    await sit(a, code);
+    const go = a.room.next((m) => m.phase === 'playing');
+    await sit(b, code);
+    const st = await go;
+    const lead = [a, b][st.match.turn];
+    assert.ok(st.left > 11000 && st.left <= 12400, 'clock waits for the deal: ' + st.left);
+    const t = Date.now();
+    const ev = await a.room.next((m) => m.events?.some((e) => e.e === 'play'), 16000);
+    assert.equal(ev.events[0].cards[0], lead.room.state === undefined ? -1 : st.match.first);
+    assert.ok(Date.now() - t > 11000 && Date.now() - t < 14000);
+    assert.ok(!ev.seats.some((x) => x.ai));
+    step('timer: an idle leader plays the lowest card, no bot involved');
+    // The other player drops out: the bot must step in just before time is up.
+    const gone = [a, b][ev.match.turn];
+    const stay = gone === a ? b : a;
+    gone.room.close();
+    const ai = await stay.room.next((m) => m.t === 'state' && m.seats[1 - m.me].ai, 14000);
+    assert.ok(ai);
+    const back = await sit(gone, code);
+    assert.equal(back.state.seats[back.state.me].ai, false);
+    step('timer: a bot replaces a disconnected player, who gets the seat back');
+    [a, b].forEach((p) => { p.close(); p.room.close(); });
+  },
+
+  async noTimer() {
+    const [a, b] = await Promise.all(['Iv', 'Jo'].map((n) => player(n + ' ' + uniq)));
+    const { code } = await a.ask({ t: 'create', n: 2, rules: { timer: 0, counts: false } }, type('room'));
+    await sit(a, code);
+    const go = a.room.next((m) => m.phase === 'playing');
+    await sit(b, code);
+    const st = await go;
+    assert.equal(st.left, 0);
+    assert.equal(st.match.counts[1 - st.me], null);
+    const [cur, wait] = st.match.turn === st.me ? [a, b] : [b, a];
+    const n = cur.room.next(type('nudge'));
+    await wait.room.send({ t: 'nudge' });
+    await n;
+    step('timer off: nudge arrives, card counts stay hidden');
+    const t = Date.now();
+    cur.room.close();
+    await wait.room.next((m) => m.t === 'state' && m.seats[1 - m.me].ai, 20000);
+    const took = Date.now() - t;
+    assert.ok(took > 14000 && took < 18000, 'took ' + took);
+    step(`timer off: the bot took over after ${(took / 1000).toFixed(1)}s`);
+    const over = wait.room.next((m) => m.t === 'state' && m.last && m.phase === 'lobby', 90000);
+    auto(wait.room);
+    const end = await over;
+    assert.equal(end.seats.filter(Boolean).length, 1);
+    step('the bot finishes the match and the empty seat opens up again');
+    [a, b].forEach((p) => { p.close(); p.room.close(); });
+  },
+};
+
+const pick = process.argv[3] ? [process.argv[3]] : Object.keys(tests);
+const res = await Promise.allSettled(pick.map((k) => tests[k]()));
+res.forEach((r, i) => { if (r.status === 'rejected') { console.error('FAILED', pick[i], r.reason); process.exitCode = 1; } });
+if (!process.exitCode) console.log('All online tests passed.');
+process.exit();
