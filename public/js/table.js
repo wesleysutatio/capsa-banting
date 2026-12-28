@@ -54,7 +54,7 @@ export class TableScreen {
     u.nudge.onclick = () => { this.ctrl.send({ t: 'nudge' }); u.nudge.disabled = true; setTimeout(() => { u.nudge.disabled = false; }, 3000); };
     u.sort.onclick = (e) => { const b = e.target.closest('[data-s]'); if (b) this.arrange(b.dataset.s, true); };
     u.reset.onclick = () => this.reset();
-    u.combos.onclick = (e) => { const b = e.target.closest('[data-t]'); if (b && !b.disabled) this.stepCombo(+b.dataset.t); };
+    u.combos.onclick = (e) => { const b = e.target.closest('[data-t]'); if (b) this.stepCombo(+b.dataset.t); };
     u.seats.onclick = (e) => {
       if (e.target.closest('.plus')) this.addFriend();
       const k = e.target.closest('[data-kick]');
@@ -621,10 +621,13 @@ export class TableScreen {
     const m = this.st.match;
     const hand = m.hand.filter((c) => this.cards.has(c) && !this.sent?.includes(c)); // not the ones on their way to the table
     const all = allCombos(hand, m.rules);
-    const mine = !!this.legal;
-    const usable = options(mine ? this.legal : all, m.low);
-    const types = [...new Set(all.map((c) => c.type))].sort((a, b) => a - b);
-    return types.map((t) => ({ t, list: usable.filter((c) => c.type === t) }));
+    // Every combination can be selected, to arrange your cards. On your turn the ones you can play come first.
+    const key = (c) => [...c.cards].sort().join();
+    const good = options(this.legal || all, m.low);
+    const known = new Set(good.map(key));
+    const list = [...good, ...(this.legal ? options(all, m.low).filter((c) => !known.has(key(c))) : [])];
+    const types = [...new Set(all.map((c) => c.type))].sort((x, y) => x - y);
+    return types.map((t) => ({ t, list: list.filter((c) => c.type === t), playable: good.some((c) => c.type === t) }));
   }
 
   stepCombo(t) {
@@ -670,9 +673,9 @@ export class TableScreen {
     else this.note(view.land ? '' : m.passed[m.me] ? 'You passed. Wait for the next round.' : '');
 
     const keep = u.combos.scrollLeft;
-    const html = `<div>${this.combos().map(({ t, list }) => {
+    const html = `<div>${this.combos().map(({ t, list, playable }) => {
       const on = this.step?.t === t && this.step.i >= 0;
-      return `<button data-t="${t}" data-quiet aria-pressed="${on}" ${list.length ? '' : 'disabled'}>${typeName(t)}${on ? `<i>${this.step.i + 1} of ${list.length}</i>` : ''}</button>`;
+      return `<button data-t="${t}" data-quiet aria-pressed="${on}" class="${playable ? '' : 'no'}">${typeName(t)}${on ? `<i>${this.step.i + 1} of ${list.length}</i>` : ''}</button>`;
     }).join('')}</div>`;
     // Only redrawn when it changes, so a tap is never lost while others play.
     if (this.comboHtml !== html) { this.comboHtml = html; u.combos.innerHTML = html; }

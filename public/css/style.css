@@ -304,8 +304,8 @@ label{font-weight:700;display:flex;flex-direction:column;gap:5px}
 .combos.more{-webkit-mask:linear-gradient(90deg,#0000,#000 14px calc(100% - 26px),#0000);mask:linear-gradient(90deg,#0000,#000 14px calc(100% - 26px),#0000)}
 .combos>div{display:flex;gap:5px;width:max-content;margin:0 auto;padding:1px 10px}
 .combos button{display:flex;align-items:center;gap:6px;border-radius:16px;background:#0a2420e8;border:1.500px solid #7fae97;font:700 12.500px/19px Fig;padding:5px 9px;white-space:nowrap;transition:transform .08s}
-.combos button:active:not(:disabled){transform:scale(.94)}
-.combos button:disabled{opacity:.42;border-color:#3d6d5e}
+.combos button:active{transform:scale(.94)}
+.combos button.no:not([aria-pressed=true]){opacity:.62;border-color:#3d6d5e;border-style:dashed}
 .combos button[aria-pressed=true]{background:var(--amber);border-color:var(--amber);color:var(--brown);font-weight:800}
 .combos i{font:800 11px/16px Fig;background:var(--brown);color:var(--butter);border-radius:8px;padding:0 6px}
 .sort{position:absolute;z-index:9;padding:2px;border-radius:9px}
