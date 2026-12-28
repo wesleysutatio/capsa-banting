@@ -1,0 +1,15 @@
+{
+  "name": "Capsa Banting",
+  "short_name": "Capsa",
+  "description": "Capsa Banting for 2 to 4 friends, or against bots.",
+  "start_url": "/",
+  "display": "fullscreen",
+  "display_override": ["fullscreen", "standalone"],
+  "background_color": "#081614",
+  "theme_color": "#081614",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

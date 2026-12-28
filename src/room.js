@@ -272,6 +272,7 @@ export class Room extends DurableObject {
     const ms = events.reduce((t, e) => t + eventMs(e), 0);
     if (s.match.over) {
       s.last = {
+        id: `${s.code}-${s.round}`,
         rules: s.rules,
         places: s.match.places.map((i) => ({
           id: s.seats[i].id, name: s.seats[i].name, avatar: s.seats[i].avatar, left: s.match.hands[i],

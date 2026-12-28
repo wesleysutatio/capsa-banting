@@ -1,0 +1,901 @@
+// The table: lobby, the match itself and the results.
+import {
+  T, TWO, TYPE_NAMES, allCombos, classify, options, rankValue, RANKS, sortHand,
+} from '../shared/engine.js';
+import { legalPlays, whyNot } from '../shared/match.js';
+import { avatar, cardEl, cardLabel, icon, kawung } from './art.js';
+import { sfx } from './audio.js';
+import * as fx from './fx.js';
+import { chatPanel, ruleChanges, ruleChips, rulesForm, soundPanel } from './panels.js';
+import { store } from './store.js';
+import {
+  $, $$, ask, calm, el, esc, modal, onResize, sleep, toStage, toast, view,
+} from './ui.js';
+
+const PLACE = ['1st', '2nd', '3rd', '4th'];
+const SHORT = { [T.TRIPLE]: 'Three of a Kind' };
+const typeName = (t) => SHORT[t] || TYPE_NAMES[t];
+
+export class TableScreen {
+  constructor({ solo, exit, addFriend, shareLink }) {
+    Object.assign(this, {
+      solo, exit, addFriend, shareLink, st: null, queue: [], busy: false, lines: [], unread: false,
+      order: [], groups: null, sort: store.read('sort', 'rank'), picked: new Set(), cards: new Map(), pile: [], step: null,
+    });
+    this.el = el(`<div class="tbl">
+      <div class="wood"><div class="felt">${kawung()}</div></div>
+      <div class="seats"></div><div class="pile"></div>
+      <div class="label"></div><div class="middle"></div>
+      <div class="low" hidden></div>
+      <button class="nudge btn" hidden>Nudge</button>
+      <div class="combos" role="group" aria-label="Your combinations"></div>
+      <div class="sort seg" role="group" aria-label="Arrange cards"><button data-s="rank" data-quiet>Rank</button><button data-s="suit" data-quiet>Suit</button><button data-s="combos" data-quiet>Combos</button></div>
+      <div class="hand" aria-label="Your cards"></div>
+      <div class="self"></div><div class="picked"></div>
+      <button class="btn red pass" data-quiet>PASS</button><button class="btn play" data-quiet>PLAY</button>
+      <div class="over"></div>
+      <div class="bar"><button class="ico exit" aria-label="Leave the table">${icon('exit')}</button><button class="ico rulesb" aria-label="Rule settings" hidden>${icon('rules')}</button><i></i>
+        <button class="ico chatb" aria-label="Chat" ${solo ? 'hidden' : ''}>${icon('chat')}</button><button class="ico soundb" aria-label="Sound">${icon('sound')}</button></div>
+      <div class="offline" hidden>Reconnecting...</div>
+    </div>`);
+    const q = (s) => $(s, this.el);
+    this.ui = Object.fromEntries(['seats', 'pile', 'label', 'middle', 'low', 'nudge', 'combos', 'sort', 'hand', 'self', 'picked', 'pass', 'play', 'over', 'exit', 'rulesb', 'chatb', 'soundb', 'offline', 'wood']
+      .map((k) => [k, q('.' + k)]));
+    fx.mount(this.el);
+    const u = this.ui;
+    u.exit.onclick = () => this.leave();
+    u.rulesb.onclick = () => this.openRules();
+    u.soundb.onclick = soundPanel;
+    u.chatb.onclick = () => this.toggleChat();
+    u.pass.onclick = () => this.act('pass');
+    u.play.onclick = () => this.act('play');
+    u.nudge.onclick = () => { this.ctrl.send({ t: 'nudge' }); u.nudge.disabled = true; setTimeout(() => { u.nudge.disabled = false; }, 3000); };
+    u.sort.onclick = (e) => { const b = e.target.closest('[data-s]'); if (b) this.arrange(b.dataset.s, true); };
+    u.combos.onclick = (e) => { const b = e.target.closest('[data-t]'); if (b && !b.disabled) this.stepCombo(+b.dataset.t); };
+    u.seats.onclick = (e) => {
+      if (e.target.closest('.plus')) this.addFriend();
+      const k = e.target.closest('[data-kick]');
+      if (k) this.kick(+k.dataset.kick);
+    };
+    this.dragging();
+    this.off = onResize(() => this.place());
+    this.clock = setInterval(() => this.tick(), 200);
+    this.keys = (e) => {
+      if (e.target.tagName === 'INPUT' || $('.veil')) return;
+      if (e.key === 'Enter' && !u.play.disabled) { e.preventDefault(); u.play.click(); }
+      if (e.key.toLowerCase() === 'p' && !u.pass.disabled) u.pass.click();
+    };
+    window.addEventListener('keydown', this.keys);
+    this.wake = async () => { try { if (!document.hidden) this.lock = await navigator.wakeLock?.request('screen'); } catch { /* battery saver */ } };
+    this.wake();
+    document.addEventListener('visibilitychange', this.wake);
+  }
+
+  destroy() {
+    this.gone = true;
+    this.off();
+    clearInterval(this.clock);
+    window.removeEventListener('keydown', this.keys);
+    document.removeEventListener('visibilitychange', this.wake);
+    this.lock?.release?.().catch(() => {});
+    this.ctrl?.close(true);
+  }
+
+  // ---------------------------------------------------------------- messages
+
+  message(m) {
+    if (this.gone) return;
+    switch (m.t) {
+      case 'state':
+        m.at = performance.now();
+        this.queue.push(m);
+        this.run();
+        break;
+      case 'chatlog': this.lines = m.lines; break;
+      case 'chat': this.heard(m.line); break;
+      case 'emote': this.emote(m.seat, m.e); break;
+      case 'nudge': this.nudged(m); break;
+      case 'note': toast(m.text); break;
+      case 'error':
+        toast(m.text, { kind: 'bad' });
+        if (this.st && !this.running) this.sync({ ...this.st, events: [] });
+        break;
+      case 'closed': toast(m.text, { ms: 4500 }); this.exit(); break;
+      default:
+    }
+  }
+
+  offline(yes) { this.ui.offline.hidden = !yes; }
+
+  async run() {
+    if (this.running) return;
+    this.running = true;
+    while (this.queue.length && !this.gone) {
+      const st = this.queue.shift();
+      if (!this.st || document.hidden || this.queue.length > 3) { this.sync(st); continue; }
+      try { for (const ev of st.events) await this.animate(ev, st); } catch (e) { console.error(e); }
+      if (!this.gone) this.sync(st);
+    }
+    this.running = false;
+  }
+
+  async animate(ev, st) {
+    const u = this.ui;
+    if (ev.e === 'deal') return this.dealIn(st);
+    if (ev.e === 'play') {
+      this.stopClock();
+      const n = ev.cards.length;
+      this.fly(ev.seat, ev.cards, st);
+      sfx(n >= 5 ? 'riffle' : 'snap', n >= 5 ? { rate: 1.25, gain: 0.7 } : {});
+      if (n > 1) sfx('snap', { delay: 0.22 });
+      this.count(ev.seat, -n);
+      await sleep(calm.matches ? 120 : 260);
+      if (ev.shock) this.ui.label.classList.remove('on'); else this.label(ev.type, ev.seat, st);
+      if (ev.type >= T.STRAIGHT && !ev.shock) sfx('shock1', { gain: 0.35, rate: 1.4 });
+      const ms = await fx.shock(this.el, ev, this.pile, [view.W / 2, this.g.pileY + this.g.pw * 0.7]);
+      if (ms) { await sleep(ms); this.label(ev.type, ev.seat, st); }
+      if (ev.flip && this.st.match) { this.st.match.low = ev.low; this.showLow(ev.low); this.frost(); if (this.sort !== 'own') this.arrange(this.sort); }
+      await sleep(160);
+    } else if (ev.e === 'pass') {
+      this.stopClock();
+      sfx('pass');
+      this.seatEl(ev.seat)?.classList.add('passed');
+      await sleep(260);
+    } else if (ev.e === 'finish') {
+      sfx(ev.seat === st.me ? 'win' : 'finish');
+      if (ev.seat === st.me) { fx.celebrate(); toast(`You finished ${PLACE[ev.place - 1]}!`); } else toast(`${st.seats[ev.seat].name} finished ${PLACE[ev.place - 1]}`);
+      await sleep(900);
+    } else if (ev.e === 'round') {
+      await sleep(450);
+      this.sweep();
+      u.label.classList.remove('on');
+      $$('.passed', this.el).forEach((x) => x.classList.remove('passed'));
+      await sleep(200);
+    } else if (ev.e === 'over') await sleep(900);
+    return undefined;
+  }
+
+  // ---------------------------------------------------------------- state to screen
+
+  sync(st) {
+    const was = this.st;
+    this.st = st;
+    this.busy = false;
+    const { match } = st;
+    this.el.dataset.phase = st.phase;
+    this.el.classList.toggle('playing', !!match);
+    this.ui.rulesb.hidden = !(st.host && (match || (st.last && !this.solo)));
+    this.seats();
+    this.place();
+    if (match) {
+      this.middle('');
+      this.setHand(match.hand);
+      const same = match.table && this.pileKey === match.table.cards.join();
+      if (!match.table) this.sweep();
+      else if (!same) this.fly(match.table.by, match.table.cards, st, true);
+      if (match.table) this.label(match.table.type, match.table.by, st); else this.ui.label.classList.remove('on');
+      this.showLow(match.low);
+      this.legal = match.turn === match.me ? legalPlays(this.asMatch(match), match.me) : null;
+      this.keepPicks();
+      this.startClock();
+      if (match.turn === match.me && (!was?.match || was.match.turn !== match.me || st.events.length)) this.myTurn();
+      this.lead();
+    } else {
+      this.setHand([]);
+      this.sweep();
+      this.showLow(false);
+      this.ui.label.classList.remove('on');
+      this.stopClock();
+      this.legal = null;
+      this.lobby();
+    }
+    this.results();
+    this.place();
+    this.controls();
+  }
+
+  asMatch(m) { return { ...m, hands: { [m.me]: m.hand } }; }
+
+  // Position of a seat around the table: 0 is you, then clockwise.
+  rel(seat) { return (seat - this.st.me + this.st.n) % this.st.n; }
+  spot(seat) {
+    const k = this.rel(seat);
+    if (!k) return 'me';
+    return { 2: ['top'], 3: ['left', 'right'], 4: ['left', 'top', 'right'] }[this.st.n][k - 1];
+  }
+  seatEl(seat) { return $(`[data-seat="${seat}"]`, this.el); }
+
+  seats() {
+    const { st } = this;
+    const m = st.match;
+    const guests = [...st.invited];
+    this.ui.seats.innerHTML = st.seats.map((s, i) => {
+      if (i === st.me && m) return '';
+      const pos = this.spot(i);
+      if (!s) {
+        const g = guests.shift();
+        return `<div class="seat ${pos} empty">${g ? `<span class="av wait">${avatar(g.avatar)}</span><span class="nm">${esc(g.name)} <em>invited</em></span>`
+          : `<button class="plus" aria-label="Add a friend">${icon('plus')}</button><span class="nm">Add friend</span>`}</div>`;
+      }
+      const place = m ? m.places.indexOf(i) : -1;
+      const c = m?.counts[i];
+      const tag = place >= 0 ? `<span class="tag gold">${PLACE[place]}</span>` : '<span class="tag pz">PASS</span>';
+      const host = !m && i === st.hostSeat ? ' (host)' : '';
+      const wait = !m && !s.ready ? '<span class="tag on">Deciding</span>' : !s.online && !s.ai ? '<span class="tag on">Offline</span>' : '';
+      return `<div class="seat ${pos}${m?.passed[i] ? ' passed' : ''}${place >= 0 ? ' done' : ''}${s.online ? '' : ' away'}" data-seat="${i}">
+        <span class="av">${this.ring()}<span class="face">${avatar(s.avatar)}</span>${c ? `<b class="cnt${c <= 2 ? ' few' : ''}">${c}</b>` : ''}${s.ai ? '<b class="ai">AI</b>' : ''}
+        ${st.host && !m && i !== st.me && !this.solo ? `<button class="kick" data-kick="${i}" aria-label="Remove ${esc(s.name)}">${icon('close')}</button>` : ''}</span>
+        <span class="nm">${i === st.me ? 'You' : esc(s.name)}${host}</span>${m ? tag : ''}${wait}</div>`;
+    }).join('');
+    const me = st.seats[st.me];
+    this.ui.self.innerHTML = m ? `<div data-seat="${st.me}" class="${m.passed[st.me] ? 'passed' : ''}"><span class="av">${this.ring()}<span class="face">${avatar(me.avatar)}</span></span><b class="secs"></b><span class="tag pz">PASS</span></div>` : '';
+  }
+
+  ring() { return '<svg class="tm" viewBox="0 0 58 58"><circle cx="29" cy="29" r="27"/><circle class="run" cx="29" cy="29" r="27" pathLength="100"/></svg>'; }
+
+  count(seat, by) {
+    const b = $('.cnt', this.seatEl(seat) || document.createElement('i'));
+    if (!b) return;
+    const n = +b.textContent + by;
+    if (n > 0) b.textContent = n; else b.remove();
+    b.classList.toggle('few', n <= 2);
+  }
+
+  middle(html) {
+    if (this.midHtml === html) return;
+    this.midHtml = html;
+    this.ui.middle.innerHTML = html;
+  }
+
+  lead() {
+    const m = this.st.match;
+    if (m.table) { this.middle(''); return; }
+    const mine = m.turn === m.me;
+    const name = mine ? 'Your lead' : `${esc(this.st.seats[m.turn].name)} leads`;
+    const why = !mine ? '' : m.first !== null ? `You hold the lowest card. Start with the ${cardLabel(m.first)}.`
+      : this.legal.length ? 'Start the round with anything you like' : 'You only have 2s left, so you have to pass';
+    this.middle(`<h1>${name}</h1><p>${why}</p>`);
+  }
+
+  lobby() {
+    const { st } = this;
+    if (this.solo) return;
+    if (st.phase === 'starting') {
+      const until = performance.now() + st.startIn;
+      clearInterval(this.count3);
+      const show = () => {
+        const n = Math.max(1, Math.ceil((until - performance.now()) / 1000));
+        if (this.st.phase !== 'starting' || this.gone) { clearInterval(this.count3); return; }
+        if (this.lastN !== n) sfx('turn', { rate: 0.9 + 0.1 * (3 - n) });
+        this.lastN = n;
+        this.middle(`<h1 class="big">${Math.min(3, n)}</h1><p>Everyone is here. Shuffling the cards...</p>`);
+      };
+      this.lastN = 0;
+      show();
+      this.count3 = setInterval(show, 100);
+      return;
+    }
+    const here = st.seats.filter(Boolean).length;
+    if (this.hereBefore && here > this.hereBefore) sfx('join');
+    this.hereBefore = here;
+    const names = st.seats.filter((s) => s && (!s.ready || !s.online)).map((s) => esc(s.name));
+    this.middle(`<h1>${here === st.n ? 'Almost ready' : `${here} of ${st.n} seated`}</h1>
+      <p>${here === st.n ? `Waiting for ${names.join(' and ') || 'everyone'}` : 'The game starts by itself when every seat is taken'}</p>
+      ${here < st.n ? '<button class="btn link">Share invite link</button>' : ''}<div class="chips">${ruleChips(st.rules, false)}</div>`);
+    const b = $('.link', this.ui.middle);
+    if (b) b.onclick = () => this.shareLink(st.code);
+  }
+
+  async kick(seat) {
+    const s = this.st.seats[seat];
+    if (s && await ask(`Remove ${s.name}?`, 'They will leave the table and the seat opens up again.', 'Remove')) this.ctrl.send({ t: 'kick', seat });
+  }
+
+  showLow(low) {
+    const box = this.ui.low;
+    if (!box.innerHTML) {
+      const r = [RANKS[TWO], ...RANKS.slice(0, TWO)];
+      box.innerHTML = `<b>2 is the lowest card</b><div>${r.map((x) => `<span>${x}</span>`).join('')}</div>`;
+    }
+    box.hidden = !low;
+    this.el.classList.toggle('icy', !!low);
+  }
+
+  // ---------------------------------------------------------------- layout
+
+  place() {
+    if (!this.st) return;
+    const { W, H, land } = view;
+    const u = this.ui;
+    const big = land ? Math.max(0, H - 390) : Math.max(0, Math.min(W * 1.4, H) - 700);
+    const n = this.order.length;
+    const g = {};
+    if (land) {
+      g.hw = Math.min(84, 58 + big * 0.12);
+      g.handY = H - 8 - g.hw * 1.42;
+      g.rowY = g.handY - 58;
+      g.x0 = 146;
+      g.x1 = W - 146;
+      g.pw = Math.min(96, 60 + big * 0.14);
+      g.pileY = 96 + (g.rowY - 242) * 0.45;
+      g.wood = [58, 40, 58, -90];
+    } else {
+      g.hw = Math.min(78, 60 + big * 0.06);
+      g.handY = H - 74 - g.hw * 1.42;
+      g.rowY = g.handY - 92;
+      g.x0 = 7;
+      g.x1 = W - 7;
+      g.pw = Math.min(100, 62 + big * 0.08);
+      const top = 66;
+      const bottom = g.rowY - 14;
+      g.wood = [12, top, 12, H - bottom];
+      g.pileY = top + 118 + Math.max(0, bottom - top - 118 - 40 - g.pw * 1.42 - 56) * 0.5;
+    }
+    this.g = g;
+    const px = (e, o) => { for (const k in o) e.style[k] = typeof o[k] === 'number' ? `${o[k]}px` : o[k]; };
+    px(u.wood, { left: g.wood[0], top: g.wood[1], right: g.wood[2], bottom: g.wood[3] });
+    const sideY = land ? 122 + big * 0.35 : g.wood[1] + (this.st.n === 4 ? 66 : 26);
+    for (const s of $$('.seat', this.el)) {
+      const c = s.classList;
+      if (c.contains('top')) px(s, { left: W / 2, top: land ? 4 : g.wood[1] - 24 });
+      else if (c.contains('left')) px(s, { left: land ? 64 : 58, top: sideY });
+      else if (c.contains('right')) px(s, { left: land ? W - 64 : W - 58, top: sideY });
+      else px(s, { left: W / 2, top: land ? H - 78 : g.wood[1] + (H - g.wood[3] - g.wood[1]) - 40 });
+    }
+    const lab = g.pileY + g.pw * 1.42 + 12;
+    px(u.label, { top: lab });
+    px(u.middle, { top: land ? (this.st.match ? g.pileY + 14 : 100 + big * 0.3) : (this.st.match ? g.pileY + 20 : g.wood[1] + 150), left: land ? 130 : 24, right: land ? 130 : 24 });
+    px(u.combos, land ? { left: 140, right: 166, top: g.rowY } : { left: 0, right: 0, top: g.rowY });
+    px(u.sort, land ? { right: 9, left: 'auto', top: g.rowY + 1 } : { left: 12, right: 'auto', top: g.rowY + 41 });
+    px(u.picked, land ? { right: 4, left: 'auto', top: H - 101, width: 142 } : { right: 14, left: 'auto', top: g.rowY + 43, width: 'auto' });
+    px(u.self, land ? { left: 25, top: H - 140 } : { left: 'auto', right: 'auto', top: g.rowY + 36 });
+    u.self.classList.toggle('mini', !land);
+    px(u.pass, land ? { left: 20, bottom: 14, width: 110, top: 'auto' } : { left: 14, bottom: 14, width: 118, top: 'auto' });
+    px(u.play, land ? { right: 20, bottom: 14, width: 110 } : { right: 14, bottom: 14, width: W - 160 });
+    px(u.low, land ? { left: 92, top: 9, right: 'auto', transform: 'none' } : { left: '50%', top: g.wood[1] + (H - g.wood[3] - g.wood[1]) - 56, transform: 'translateX(-50%)' });
+    this.placeNudge();
+    this.placePile();
+    this.placeHand(n);
+  }
+
+  placeHand() {
+    const { g, order } = this;
+    const n = order.length;
+    if (!n) return;
+    const gaps = this.sort === 'combos' && this.groups ? this.groups : [n];
+    const k = gaps.length - 1;
+    const room = g.x1 - g.x0 - g.hw;
+    // Groups get clear space between them when it fits, otherwise a smaller step.
+    const least = view.land ? 29 : 21;
+    let step = k && n - 1 > k ? Math.max(least, (room - k * (g.hw + 9)) / (n - 1 - k)) : room / Math.max(1, n - 1);
+    step = Math.min(g.hw * 0.86, step);
+    const gap = k ? Math.max(0, Math.min(g.hw + 9 - step, (room - step * (n - 1)) / k)) : 0;
+    const width = step * (n - 1) + g.hw + gap * k;
+    let x = (g.x0 + g.x1 - width) / 2;
+    const ends = new Set();
+    let sum = 0;
+    for (const k of gaps) { sum += k; ends.add(sum - 1); }
+    this.slots = [];
+    order.forEach((c, i) => {
+      const d = this.cards.get(c);
+      this.slots.push(x);
+      if (c !== this.held) this.setPos(d, x, g.handY - (this.picked.has(c) ? 16 : 0));
+      d.style.zIndex = i + 1;
+      d.style.setProperty('--w', `${g.hw}px`);
+      x += step + (ends.has(i) ? gap : 0);
+    });
+    this.step1 = step;
+  }
+
+  setPos(d, x, y, r = 0) { d.style.transform = `translate(${x}px,${y}px) rotate(${r}deg)`; }
+
+  placePile() {
+    const { g, pile } = this;
+    const k = pile.length;
+    const w = g.pw;
+    const step = Math.min(w * 0.74, (view.W - 150 - w) / Math.max(1, k - 1));
+    pile.forEach((d, i) => {
+      const o = i - (k - 1) / 2;
+      d.style.setProperty('--w', `${w}px`);
+      this.setPos(d, view.W / 2 - w / 2 + o * step, g.pileY + Math.abs(o) * 1.5, o * 2.5);
+    });
+  }
+
+  // ---------------------------------------------------------------- cards on the table
+
+  origin(seat) {
+    if (seat === this.st.me) return [view.W / 2 - 30, view.H - 60];
+    const s = this.seatEl(seat);
+    return s ? [parseFloat(s.style.left) - 28, parseFloat(s.style.top) - 8] : [view.W / 2, 0];
+  }
+
+  fly(seat, cards, st, instant) {
+    this.sweep();
+    this.middle('');
+    this.pileKey = cards.join();
+    const from = this.origin(seat);
+    const low = this.st.match?.low;
+    this.pile = cards.map((c, i) => {
+      const mine = seat === this.st.me && this.cards.get(c);
+      const d = cardEl(c);
+      d.classList.add('open');
+      if (low && c >> 2 === TWO) d.classList.add('ice');
+      d.style.setProperty('--w', `${this.g.pw}px`);
+      if (!instant) {
+        d.style.transition = 'none';
+        if (mine) d.style.transform = mine.style.transform;
+        else d.style.transform = `translate(${from[0]}px,${from[1]}px) scale(.45) rotate(${(i - 2) * 14 + 20}deg)`;
+      }
+      this.ui.pile.append(d);
+      return d;
+    });
+    if (seat === this.st.me) {
+      this.order = this.order.filter((c) => {
+        if (!cards.includes(c)) return true;
+        this.cards.get(c)?.remove();
+        this.cards.delete(c);
+        this.picked.delete(c);
+        return false;
+      });
+      if (this.sort === 'combos' || this.sort !== 'own') this.arrange(this.sort);
+      else this.placeHand();
+      this.ui.picked.textContent = '';
+    }
+    void this.el.offsetWidth;
+    this.pile.forEach((d, i) => { d.style.transition = ''; d.style.transitionDelay = instant ? '' : `${i * 28}ms`; });
+    this.placePile();
+  }
+
+  sweep() {
+    this.pileKey = '';
+    for (const d of this.pile) {
+      d.style.transitionDelay = '';
+      d.classList.add('gone');
+      d.style.transform += ' scale(.82)';
+      setTimeout(() => d.remove(), 300);
+    }
+    this.pile = [];
+  }
+
+  label(type, by, st) {
+    const html = `<b>${typeName(type)}</b><span>${by === st.me ? 'played by you' : `played by ${esc(st.seats[by].name)}`}</span>`;
+    const l = this.ui.label;
+    if (l.innerHTML !== html || !l.classList.contains('on')) {
+      l.innerHTML = html;
+      l.classList.remove('on', 'pop');
+      void l.offsetWidth;
+      l.classList.add('on');
+      if (type >= T.STRAIGHT) l.classList.add('pop');
+    }
+  }
+
+  // ---------------------------------------------------------------- your hand
+
+  setHand(hand) {
+    const have = new Set(hand);
+    let changed = false;
+    for (const [c, d] of this.cards) if (!have.has(c)) { d.remove(); this.cards.delete(c); this.picked.delete(c); changed = true; }
+    for (const c of hand) if (!this.cards.has(c)) { this.newCard(c); changed = true; }
+    this.order = this.order.filter((c) => have.has(c));
+    for (const c of hand) if (!this.order.includes(c)) this.order.push(c);
+    if (changed) this.arrange(this.sort);
+    this.frost();
+  }
+
+  newCard(c) {
+    const d = cardEl(c);
+    d.setAttribute('role', 'button');
+    d.setAttribute('aria-label', cardLabel(c));
+    d.tabIndex = 0;
+    d.style.setProperty('--w', `${this.g?.hw || 58}px`);
+    d.onkeydown = (e) => { if (e.key === ' ') { e.preventDefault(); this.toggle(c); } };
+    this.cards.set(c, d);
+    this.ui.hand.append(d);
+    return d;
+  }
+
+  frost() {
+    const low = this.st.match?.low;
+    for (const [c, d] of this.cards) if (c >> 2 === TWO) d.classList.toggle('ice', !!low);
+  }
+
+  arrange(mode, byHand) {
+    const m = this.st?.match;
+    if (!m || !this.order.length) { this.groups = null; return; }
+    this.sort = mode;
+    if (byHand) { store.write('sort', mode); sfx('riffle', { gain: 0.7 }); }
+    if (mode !== 'own') {
+      const g = sortHand(this.order, mode, m.low, m.rules);
+      this.groups = g.map((x) => x.length);
+      this.order = g.flat();
+    } else this.groups = null;
+    $$('[data-s]', this.ui.sort).forEach((b) => b.setAttribute('aria-pressed', b.dataset.s === mode));
+    if (this.g) this.placeHand();
+  }
+
+  // Tap to pick, drag to move a card somewhere else in your hand.
+  dragging() {
+    const h = this.ui.hand;
+    let s = null;
+    h.addEventListener('pointerdown', (e) => {
+      const d = e.target.closest('.card');
+      if (!d || s) return;
+      const [x, y] = toStage(e.clientX, e.clientY);
+      s = { id: e.pointerId, c: +d.dataset.c, d, x, y, moved: false };
+      h.setPointerCapture(e.pointerId);
+    });
+    h.addEventListener('pointermove', (e) => {
+      if (!s || e.pointerId !== s.id) return;
+      const [x, y] = toStage(e.clientX, e.clientY);
+      if (!s.moved && Math.hypot(x - s.x, y - s.y) < 9) return;
+      if (!s.moved) {
+        s.moved = true;
+        this.held = s.c;
+        this.groups = null;
+        this.sort = 'own';
+        this.arrange('own');
+        s.d.classList.add('held');
+        sfx('tick');
+      }
+      this.setPos(s.d, x - this.g.hw / 2, Math.max(this.g.handY - 60, Math.min(this.g.handY, y - this.g.hw * 0.7)), 3);
+      const at = this.order.indexOf(s.c);
+      let to = Math.round((x - this.g.hw / 2 - this.slots[0]) / (this.step1 || 1));
+      to = Math.max(0, Math.min(this.order.length - 1, to));
+      if (to !== at) {
+        this.order.splice(at, 1);
+        this.order.splice(to, 0, s.c);
+        this.placeHand();
+        s.d.style.zIndex = 60;
+        sfx('deal', { gain: 0.35 });
+      }
+    });
+    const end = (e) => {
+      if (!s || e.pointerId !== s.id) return;
+      const { c, d, moved } = s;
+      s = null;
+      this.held = null;
+      d.classList.remove('held');
+      if (moved) this.placeHand();
+      else if (e.type === 'pointerup') this.toggle(c);
+    };
+    h.addEventListener('pointerup', end);
+    h.addEventListener('pointercancel', end);
+  }
+
+  toggle(c) {
+    if (!this.cards.has(c)) return;
+    const on = !this.picked.has(c);
+    if (on && this.cards.get(c).classList.contains('gray')) {
+      this.cards.get(c).animate([{ translate: '0' }, { translate: '-4px' }, { translate: '4px' }, { translate: '0' }], 180);
+      return;
+    }
+    if (on) this.picked.add(c); else this.picked.delete(c);
+    sfx(on ? 'tick' : 'untick');
+    this.step = null;
+    this.placeHand();
+    this.controls();
+  }
+
+  keepPicks() {
+    for (const c of this.picked) if (!this.order.includes(c)) this.picked.delete(c);
+    if (this.legal) {
+      const ok = new Set(this.legal.flatMap((x) => x.cards));
+      if ([...this.picked].some((c) => !ok.has(c))) { this.picked.clear(); this.step = null; }
+    }
+  }
+
+  // The combo buttons: each press picks the next option, lowest first.
+  combos() {
+    const m = this.st.match;
+    const all = allCombos(m.hand, m.rules);
+    const mine = !!this.legal;
+    const usable = options(mine ? this.legal : all, m.low);
+    const types = [...new Set(all.map((c) => c.type))].sort((a, b) => a - b);
+    return types.map((t) => ({ t, list: usable.filter((c) => c.type === t) }));
+  }
+
+  stepCombo(t) {
+    const { list } = this.combos().find((x) => x.t === t);
+    if (!list.length) return;
+    const i = this.step?.t === t ? (this.step.i + 1) % list.length : 0;
+    this.step = { t, i };
+    this.picked = new Set(list[i].cards);
+    sfx('tick', { rate: 1 + Math.min(i, 8) * 0.04 });
+    this.placeHand();
+    this.controls();
+    $(`[data-t="${t}"]`, this.ui.combos)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+
+  // ---------------------------------------------------------------- buttons
+
+  controls() {
+    const { st, ui: u } = this;
+    const m = st?.match;
+    const active = !!m && m.hand.length > 0 && !m.over;
+    this.el.classList.toggle('active', active);
+    if (!active) { u.picked.textContent = ''; return; }
+    const mine = !!this.legal && !this.busy;
+    const picked = classify([...this.picked]);
+    const why = picked && mine ? whyNot(this.asMatch(m), m.me, picked) : 'x';
+    u.play.disabled = !mine || !picked || !!why;
+    u.pass.disabled = !mine || (!m.table && this.legal.length > 0);
+    u.pass.classList.toggle('hint', mine && !this.legal.length);
+    u.picked.classList.toggle('dim', !!why);
+    u.picked.textContent = picked ? typeName(picked.type) : '';
+    u.picked.classList.toggle('long', (u.picked.textContent.length > 11));
+
+    const ok = this.legal && new Set(this.legal.flatMap((c) => c.cards));
+    for (const [c, d] of this.cards) {
+      d.classList.toggle('gray', !!ok && !ok.has(c));
+      d.classList.toggle('sel', this.picked.has(c));
+      d.setAttribute('aria-pressed', this.picked.has(c));
+    }
+    if (mine && !this.legal.length && m.table) this.note('No cards can beat this. Press PASS.');
+    else this.note(!view.land && m.passed[m.me] ? 'You passed. Wait for the next round.' : '');
+
+    const keep = u.combos.scrollLeft;
+    u.combos.innerHTML = `<div>${this.combos().map(({ t, list }) => {
+      const on = this.step?.t === t;
+      return `<button data-t="${t}" data-quiet aria-pressed="${on}" ${list.length ? '' : 'disabled'}>${typeName(t)}${on ? `<i>${this.step.i + 1} of ${list.length}</i>` : ''}</button>`;
+    }).join('')}</div>`;
+    u.combos.scrollLeft = keep;
+    u.combos.classList.toggle('more', u.combos.scrollWidth > u.combos.clientWidth + 2);
+  }
+
+  note(text) {
+    let n = $('.hint-line', this.el);
+    if (!text) { n?.remove(); return; }
+    if (!n) { n = el('<div class="hint-line"></div>'); this.el.append(n); }
+    n.textContent = text;
+    n.style.top = `${view.land ? this.g.handY + this.g.hw * 0.55 : this.g.rowY - 40}px`;
+  }
+
+  act(what) {
+    if (this.busy || !this.legal) return;
+    this.busy = true;
+    const cards = [...this.picked];
+    this.step = null;
+    this.legal = null;
+    if (what === 'pass') this.picked.clear();
+    this.placeHand();
+    this.controls();
+    this.ctrl.send(what === 'play' ? { t: 'play', cards } : { t: 'pass' });
+  }
+
+  myTurn() {
+    sfx('turn');
+    this.el.classList.remove('yours');
+    void this.el.offsetWidth;
+    this.el.classList.add('yours');
+  }
+
+  // ---------------------------------------------------------------- clock and nudge
+
+  startClock() {
+    this.stopClock();
+    const { st } = this;
+    const m = st.match;
+    if (!m || m.turn < 0) return;
+    const s = this.seatEl(m.turn);
+    s?.classList.add('turn');
+    this.turnAt = performance.now();
+    this.ends = st.left ? st.at + st.left : 0;
+    this.warned = 99;
+    this.tick();
+  }
+
+  stopClock() {
+    this.ends = 0;
+    this.turnAt = 0;
+    $$('.turn', this.el).forEach((x) => { x.classList.remove('turn', 'late'); });
+    const b = $('.secs', this.ui.self);
+    if (b) b.textContent = '';
+    this.ui.nudge.hidden = true;
+  }
+
+  tick() {
+    const m = this.st?.match;
+    if (!m || !this.turnAt) return;
+    const s = this.seatEl(m.turn);
+    if (this.ends && s) {
+      const total = this.st.rules.timer;
+      const left = Math.max(0, Math.min(total, (this.ends - performance.now()) / 1000));
+      const run = $('.run', s);
+      if (run) run.style.strokeDashoffset = 100 - (100 * left) / total;
+      s.classList.toggle('late', left < 4);
+      const secs = Math.ceil(left);
+      const b = $('.secs', s);
+      if (b) b.textContent = secs;
+      if (m.turn === m.me && secs <= 3 && secs > 0 && secs < this.warned) { this.warned = secs; sfx('warn'); }
+    }
+    const who = this.st.seats[m.turn];
+    const slow = performance.now() - this.turnAt > 6000;
+    const show = !this.solo && !this.st.rules.timer && slow && m.turn !== m.me && who.online && !who.ai;
+    if (this.ui.nudge.hidden === show) { this.ui.nudge.hidden = !show; this.placeNudge(); }
+  }
+
+  placeNudge() {
+    const m = this.st?.match;
+    const s = m && this.seatEl(m.turn);
+    if (!s || !s.style.left) return;
+    const b = this.ui.nudge;
+    b.style.left = `${parseFloat(s.style.left) + (s.classList.contains('top') ? 78 : 0)}px`;
+    b.style.top = `${parseFloat(s.style.top) + (s.classList.contains('top') ? 10 : 80)}px`;
+  }
+
+  nudged({ from, to }) {
+    const { st } = this;
+    if (!st) return;
+    const who = esc(st.seats[from]?.name || 'Someone');
+    if (to === st.me) {
+      sfx('knock');
+      fx.shake(this.el, 4);
+      try { navigator.vibrate?.([80, 60, 80]); } catch { /* not allowed */ }
+      toast(`${who} nudged you. It's your turn!`);
+    } else {
+      sfx('knock', { gain: 0.4 });
+      const s = this.seatEl(to);
+      if (s) $('.av', s).animate([{ rotate: '0deg' }, { rotate: '-14deg' }, { rotate: '14deg' }, { rotate: '-8deg' }, { rotate: '0deg' }], 420);
+      if (from === st.me) toast(`You nudged ${st.seats[to].name}.`);
+    }
+  }
+
+  // ---------------------------------------------------------------- chat
+
+  toggleChat(open = !this.chat) {
+    if (!open) { this.chat?.el.remove(); this.chat = null; return; }
+    this.unread = false;
+    this.ui.chatb.classList.remove('dot');
+    this.chat = chatPanel({ lines: this.lines, send: (m) => this.ctrl.send(m), onClose: () => this.toggleChat(false) });
+    this.el.append(this.chat.el);
+  }
+
+  heard(line) {
+    this.lines.push(line);
+    if (this.chat) this.chat.add(line);
+    else if (line.seat !== this.st?.me) this.ui.chatb.classList.add('dot');
+    sfx('pop');
+    this.bubble(line.seat, el(`<div class="bubble">${esc(line.text)}</div>`), 4200);
+  }
+
+  emote(seat, e) {
+    sfx('pop', { rate: 0.8 });
+    this.bubble(seat, el(`<div class="bubble emo">${esc(e)}</div>`), 2300);
+  }
+
+  bubble(seat, b, ms) {
+    const s = this.seatEl(seat);
+    if (!s || !this.g) return;
+    const r = $('.av', s).getBoundingClientRect();
+    const [x, y] = toStage(r.left + r.width / 2, r.top);
+    const side = x < view.W * 0.35 ? 'l' : x > view.W * 0.65 ? 'r' : 'c';
+    b.classList.add(side);
+    b.style.top = `${y + (side === 'c' ? 78 : 2)}px`;
+    if (side === 'l') b.style.left = `${x + 36}px`;
+    else if (side === 'r') b.style.right = `${view.W - x + 36}px`;
+    else b.style.left = `${x}px`;
+    $(`.bubble[data-of="${seat}"]`, this.el)?.remove();
+    b.dataset.of = seat;
+    this.el.append(b);
+    setTimeout(() => { b.classList.add('bye'); setTimeout(() => b.remove(), 220); }, ms);
+  }
+
+  // ---------------------------------------------------------------- dealing
+
+  async dealIn(st) {
+    const hidden = structuredClone(st);
+    hidden.events = [];
+    this.results(true);
+    this.st = st;
+    this.picked.clear();
+    this.step = null;
+    this.order = [];
+    this.cards.forEach((d) => d.remove());
+    this.cards.clear();
+    this.lines = this.lines || [];
+    this.sweep();
+    this.el.classList.add('playing');
+    this.el.dataset.phase = 'playing';
+    this.showLow(false);
+    this.seats();
+    this.middle('');
+    this.place();
+    sfx('riffle');
+    if (calm.matches) return;
+    const deck = el('<div class="deck"></div>');
+    this.el.append(deck);
+    const cx = view.W / 2;
+    const cy = this.g.pileY + 40;
+    const hand = sortHand(st.match.hand, 'rank', false, st.rules)[0];
+    await sleep(300);
+    for (let i = 0; i < 13 && !this.gone; i++) {
+      for (let k = 0; k < st.n; k++) {
+        const seat = (st.me + k) % st.n;
+        if (seat === st.me) {
+          this.order = hand.slice(0, i + 1);
+          const d = this.newCard(hand[i]);
+          d.style.transition = 'none';
+          d.style.transform = `translate(${cx - 28}px,${cy - 40}px) scale(.5) rotate(180deg)`;
+          void d.offsetWidth;
+          d.style.transition = '';
+          this.groups = null;
+          this.placeHand();
+          continue;
+        }
+        const b = el(`<div class="backcard">${kawung('#f8d9a0', 13)}</div>`);
+        b.style.transform = `translate(${cx - 18}px,${cy - 25}px)`;
+        this.el.append(b);
+        void b.offsetWidth;
+        const [x, y] = this.origin(seat);
+        b.style.transform = `translate(${x + 10}px,${y + 14}px) scale(.6) rotate(${160 + i * 20}deg)`;
+        b.style.opacity = 0;
+        setTimeout(() => b.remove(), 420);
+      }
+      sfx('deal', { rate: 0.95 + Math.random() * 0.15, gain: 0.7 });
+      await sleep(105);
+    }
+    deck.classList.add('gone');
+    setTimeout(() => deck.remove(), 300);
+    await sleep(200);
+    if (this.sort !== 'rank') this.arrange(this.sort === 'own' ? 'rank' : this.sort);
+  }
+
+  // ---------------------------------------------------------------- results and rules
+
+  results(clear) {
+    const { st, ui: u } = this;
+    const { last } = st || {};
+    const show = !clear && last && st.phase === 'lobby' && (this.solo || !st.seats[st.me].ready);
+    if (!show) { u.over.innerHTML = ''; this.shown = null; this.el.classList.remove('ended'); return; }
+    const mine = last.places.findIndex((p) => p.id === st.seats[st.me].id);
+    const change = ruleChanges(last.rules, st.rules, this.solo);
+    const text = change.length ? `Rule change for the next game: <b>${change.join(', ')}</b>`
+      : this.solo ? '' : `${st.seats.filter((s) => s?.ready).length} of ${st.n} want another round`;
+    if (this.shown === last.id) { $('.sub', u.over).innerHTML = text; return; }
+    this.shown = last.id;
+    this.el.classList.add('ended');
+    store.addHistory({
+      id: last.id, at: Date.now(), solo: this.solo, place: mine + 1, n: last.places.length, names: last.places.map((p) => p.name),
+    });
+    sfx(mine === 0 ? 'win' : mine === last.places.length - 1 ? 'lose' : 'finish');
+    if (mine === 0) setTimeout(() => fx.celebrate(), 250);
+    u.over.innerHTML = `<div class="res"><div class="say"><h1>${mine === 0 ? 'You won!' : `You came ${PLACE[mine]}`}</h1><p class="sub">${text}</p>
+      <button class="btn again">Play again</button><div class="row">${st.host ? '<button class="ghost edit">Edit rules</button>' : ''}<button class="ghost bye">Leave</button></div></div>
+      <ol>${last.places.map((p, i) => `<li class="panel${i === mine ? ' me' : ''}" style="animation-delay:${i * 90}ms"><b class="pl p${i}">${PLACE[i]}</b><span class="face">${avatar(p.avatar)}</span><div><b>${i === mine ? 'You' : esc(p.name)}</b><small>${p.left.length ? `${p.left.length} card${p.left.length > 1 ? 's' : ''} left` : `Finished ${['first', 'second', 'third'][i]}`}</small></div><span class="rest"></span></li>`).join('')}</ol></div>`;
+    $$('li', u.over).forEach((li, i) => {
+      const cards = last.places[i].left;
+      cards.forEach((c) => { const d = cardEl(c); d.style.setProperty('--w', '34px'); $('.rest', li).append(d); });
+      $('.rest', li).style.setProperty('--gap', `${cards.length > 1 ? Math.min(-8, (Math.min(150, 34 * cards.length) - 34 * cards.length) / (cards.length - 1)) : 0}px`);
+    });
+    $('.again', u.over).onclick = () => this.ctrl.send({ t: 'again' });
+    $('.bye', u.over).onclick = () => this.leave(true);
+    const e = $('.edit', u.over);
+    if (e) e.onclick = () => this.openRules();
+  }
+
+  openRules() {
+    const { st } = this;
+    const playing = st.phase === 'playing';
+    let told = false;
+    const m = modal(`<h2>Rule Settings</h2><p class="dim">${playing ? 'Changes start with the next match.' : 'These rules are used for the next match.'}</p>`, { cls: 'wide' });
+    const box = $('.modal', m.el);
+    box.append(rulesForm({ ...(st.pending || st.rules) }, this.solo, (rules) => {
+      this.ctrl.send({ t: 'rules', rules });
+      if (playing && !told) {
+        told = true;
+        const p = modal('<h2>The Rules Will Apply Next Game</h2><p>This match carries on with the rules it started with.</p><button class="btn ok">OK</button>', { cls: 'small', sticky: true });
+        $('.ok', p.el).onclick = p.close;
+      }
+    }));
+  }
+
+  async leave(sure) {
+    const playing = this.st?.phase === 'playing' && !this.st.match.places.includes(this.st.me);
+    if (playing && !sure) {
+      const text = this.solo ? 'Your match is saved. You can continue it from the home screen.' : 'A bot will play your cards for the rest of this match.';
+      if (!await ask('Leave the table?', text, 'Leave', 'Keep playing')) return;
+    }
+    if (this.solo) { if (this.st?.phase !== 'playing') store.write('solo', null); } else this.ctrl.send({ t: 'leave' });
+    this.exit(true);
+  }
+}
