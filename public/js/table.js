@@ -69,6 +69,13 @@ export class TableScreen {
       if (e.key.toLowerCase() === 'p' && !u.pass.disabled) u.pass.click();
     };
     window.addEventListener('keydown', this.keys);
+    // Pressing anywhere except a button or a card lets go of the selected cards.
+    // (pointerup, because iPhones do not send clicks for empty areas)
+    this.away = (e) => {
+      if (e.button || !this.picked.size || e.target.closest?.('button, input, .hand, .chat, .veil')) return;
+      this.deselect();
+    };
+    window.addEventListener('pointerup', this.away);
     this.wake = async () => { try { if (!document.hidden) this.lock = await navigator.wakeLock?.request('screen'); } catch { /* battery saver */ } };
     this.wake();
     document.addEventListener('visibilitychange', this.wake);
@@ -79,6 +86,7 @@ export class TableScreen {
     this.off();
     clearInterval(this.clock);
     window.removeEventListener('keydown', this.keys);
+    window.removeEventListener('pointerup', this.away);
     document.removeEventListener('visibilitychange', this.wake);
     this.lock?.release?.().catch(() => {});
     this.ctrl?.close(true);
@@ -575,6 +583,16 @@ export class TableScreen {
     };
     h.addEventListener('pointerup', end);
     h.addEventListener('pointercancel', end);
+  }
+
+  // Lets go of the selected cards. They stay where they are in your hand.
+  deselect() {
+    this.picked.clear();
+    this.step = null;
+    this.stale = false;
+    sfx('untick');
+    this.placeHand();
+    this.controls();
   }
 
   // Back to rank order with nothing selected.
