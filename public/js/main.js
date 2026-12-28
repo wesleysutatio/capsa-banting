@@ -325,7 +325,7 @@ function historyPanel() {
   const all = store.history;
   const wins = all.filter((h) => h.place === 1).length;
   const day = new Intl.DateTimeFormat('en', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
-  modal(`<h2>History</h2>${all.length ? `<p class="stats"><span><b>${all.length}</b> matches</span><span><b>${wins}</b> wins</span><span><b>${Math.round((100 * wins) / all.length)}%</b> win rate</span></p>
+  modal(`<h2>History</h2>${all.length ? `<p class="stats"><span><b>${all.length}</b> ${all.length === 1 ? 'match' : 'matches'}</span><span><b>${wins}</b> ${wins === 1 ? 'win' : 'wins'}</span><span><b>${Math.round((100 * wins) / all.length)}%</b> win rate</span></p>
     <div class="hlist">${all.slice(0, 60).map((h) => `<div><b class="pl p${h.place - 1}">${['1st', '2nd', '3rd', '4th'][h.place - 1]}</b><div><b>${h.solo ? 'Singleplayer' : 'Multiplayer'}, ${h.n} players</b><small>${esc(h.names.join(', '))}</small></div><time>${day.format(h.at)}</time></div>`).join('')}</div>`
     : '<p class="none">Your finished matches will show up here.</p>'}`, { cls: 'mid' });
 }

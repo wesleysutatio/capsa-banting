@@ -1,0 +1,20 @@
+# Capsa Banting
+
+Browser card game: vanilla ES modules, no build step. Server: Cloudflare Worker with two Durable Objects (`Hub`, `Room`).
+This repository is public: never commit secrets.
+
+- `npm run dev`, `npm test`, `node test/online.mjs` (needs the dev server on port 8787).
+- All rules live in `public/shared` and must stay free of browser and server APIs, because both use them.
+- The server never sends a player anyone else's cards. Keep it that way (`matchView`).
+- `public/js/local.js` sends the same messages as `src/room.js`, so change both together.
+- When a cached file in `public/audio`, `public/fonts` or `public/icons` changes, raise `CACHE` in `public/sw.js`.
+
+## Rules that are easy to get wrong
+
+- 3 is lowest, 2 is highest. Suits: Diamond < Club < Heart < Spade.
+- Straights rank by the last card of the sequence: J-Q-K-A-2 highest, Q-K-A-2-3 lowest.
+- Flushes and Straight Flushes compare suit first, then number.
+- Play Bomb ON: every Four of a Kind or higher flips the 2 between highest and lowest, wherever it is played.
+  A bomb can only beat a Single 2, and only while 2 is highest.
+- Finish with a 2 OFF: the last play cannot be a Single, Pair or Three 2s, unless 2 is currently lowest.
+- A player who passes is out until the round ends. Nobody is skipped automatically.
