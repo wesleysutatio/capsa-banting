@@ -80,6 +80,7 @@ const ICONS = {
   rules: '<path d="M3 7h9M18 7h3M3 17h3M12 17h9"/><circle cx="15" cy="7" r="3"/><circle cx="9" cy="17" r="3"/>',
   chat: '<path d="M4 5h16v11H10l-5 4v-4H4z"/>',
   sound: '<path d="M9 18V5l11-2v13"/><circle cx="6.500" cy="18" r="2.500"/><circle cx="17.500" cy="16" r="2.500"/>',
+  reset: '<path d="M4 5v6h6"/><path d="M5 11a8 8 0 1 1-.500 5"/>',
   back: '<path d="M15 4l-8 8 8 8"/>',
   exit: '<path d="M10 4H5v16h5M9 12h11M16 8l4 4-4 4"/>',
   close: '<path d="M5 5l14 14M19 5L5 19"/>',

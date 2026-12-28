@@ -85,6 +85,7 @@ function onHub(m) {
 function refresh() {
   if (app.screen === 'home') homeStatus();
   app.friendsPanel?.();
+  joinRequests();
 }
 
 // ---------------------------------------------------------------- first visit
@@ -259,9 +260,33 @@ function join(code) {
   table.ctrl = { send: (m) => line.send(m), close: () => setTimeout(() => line.close(), 60) };
 }
 
+// Friends who would like a seat at your table. One pop-up each, gone once it is settled.
+const doors = new Map();
+function joinRequests() {
+  const asks = (app.online && app.table && !app.table.solo && app.social?.asks) || [];
+  for (const [id, box] of doors) if (!asks.some((u) => u.id === id)) { doors.delete(id); box.close(); }
+  for (const u of asks) {
+    if (doors.has(u.id)) continue;
+    sfx('join');
+    const box = modal(`<span class="face big">${avatar(u.avatar)}</span><h2>${esc(u.name)} wants to join</h2><p>Give them an empty seat at your table?</p><div class="row"><button class="ghost no">Not now</button><button class="btn yes">Let them in</button></div>`,
+      { cls: 'small', sticky: true });
+    doors.set(u.id, box);
+    const answer = (t) => () => { hub.send({ t, id: u.id }); box.close(); };
+    $('.no', box.el).onclick = answer('refuse');
+    $('.yes', box.el).onclick = answer('invite');
+  }
+}
+
 function invited(m) {
   sfx('join');
   app.invite?.close();
+  if (m.asked && !app.table) { // you asked for this seat, so go straight there
+    $$('.veil').forEach((v) => v.remove());
+    app.friendsPanel = null;
+    toast(`${m.from.name} let you in.`);
+    join(m.room);
+    return;
+  }
   const box = modal(`<span class="face big">${avatar(m.from.avatar)}</span><h2>${esc(m.from.name)} saved you a seat</h2><p>Join their table?</p><div class="row"><button class="ghost no">Not now</button><button class="btn yes">Join</button></div>`,
     { cls: 'small', sticky: true });
   app.invite = box;
@@ -286,13 +311,15 @@ function friends(inviting = false) {
   const asked = new Set();
   const row = (u, side, sub) => `<div class="friend${u.online ? '' : ' away'}"><span class="face">${avatar(u.avatar)}</span><div><b>${esc(u.name)}</b><small class="${u.online ? 'on' : ''}">${sub || (u.playing ? 'At a table' : u.online ? 'Online' : 'Offline')}</small></div>${side}</div>`;
   const draw = () => {
-    const { friends: fs, requests, sent } = app.social;
+    const { friends: fs, requests, sent, asked: knocked = [] } = app.social;
     const seated = new Set((app.table?.st?.seats || []).filter(Boolean).map((s) => s.id));
     const waiting = new Set([...asked, ...(app.table?.st?.invited || []).map((u) => u.id)]);
     $('.flist', m.el).innerHTML = [
       ...requests.map((u) => row(u, `<button class="ghost" data-no="${u.id}">Decline</button><button class="btn" data-ok="${u.id}">Accept</button>`, 'Wants to be your friend')),
-      ...fs.map((u) => row(u, !inviting ? `<button class="text" data-rm="${u.id}">Remove</button>`
-        : seated.has(u.id) ? '<em>Seated</em>' : waiting.has(u.id) ? '<em>Waiting</em>' : `<button class="btn" data-inv="${u.id}">Invite</button>`)),
+      ...fs.map((u) => row(u, !inviting ? (knocked.includes(u.id) ? `<em>Requested</em><button class="text" data-unask="${u.id}">Cancel</button>`
+        : u.free ? `<button class="btn" data-ask="${u.id}">Request Join</button>` : `<button class="text" data-rm="${u.id}">Remove</button>`)
+        : seated.has(u.id) ? '<em>Seated</em>' : waiting.has(u.id) ? '<em>Waiting</em>' : `<button class="btn" data-inv="${u.id}">Invite</button>`,
+      !inviting && u.free ? `At a table, ${u.free} seat${u.free > 1 ? 's' : ''} open` : '')),
       ...sent.map((u) => row(u, `<button class="text" data-no="${u.id}">Cancel</button>`, 'Request sent')),
     ].join('') || `<p class="none">${inviting ? 'No friends here yet. Share the invite link below: whoever opens it becomes your friend and gets a seat.' : 'No friends here yet. Add one by name or ID, or share your link.'}</p>`;
   };
@@ -304,6 +331,8 @@ function friends(inviting = false) {
     if (d.ok) hub.send({ t: 'accept', id: +d.ok });
     if (d.no) hub.send({ t: 'reject', id: +d.no });
     if (d.inv) { asked.add(+d.inv); hub.send({ t: 'invite', id: +d.inv }); draw(); }
+    if (d.ask) hub.send({ t: 'ask', id: +d.ask });
+    if (d.unask) hub.send({ t: 'unask', id: +d.unask });
     if (d.rm) {
       const u = app.social.friends.find((x) => x.id === +d.rm);
       if (u && await ask(`Remove ${u.name}?`, 'You can add each other again at any time.', 'Remove')) hub.send({ t: 'unfriend', id: u.id });
@@ -342,7 +371,7 @@ function help() {
     <table>${[['Straight', '4D 5S 6H 7C 8D'], ['Flush', '3H 6H 9H JH AH'], ['Full House', '8D 8C 8S KH KS'], ['Four of a Kind', '6D 6C 6H 6S 3C'], ['Straight Flush', '5S 6S 7S 8S 9S'], ['Royal Flush', '10D JD QD KD AD'], ['Royal Straight Flush', 'JS QS KS AS 2S']].map(([n, x]) => `<tr><td>${n}</td><td>${c(x)}</td></tr>`).join('')}</table>
     <p><b>Straights</b> are compared by their last card, so J Q K A 2 is the highest and Q K A 2 3 the lowest. <b>Flushes</b> and <b>Straight Flushes</b> are compared by symbol first, then by highest number.</p>
     <h3>Bombs</h3><p>With Play Bomb on, Four of a Kind or higher can beat a Single 2. Every time one is played, anywhere, the 2 flips between highest and lowest card. While 2 is the lowest, single cards can't be bombed.</p>
-    <h3>Helpers</h3><p>The buttons above your cards show the combos you hold. Press one again to see the next option. Rank, Suit and Combos arrange your hand, or drag a card to move it yourself.</p></div>`, { cls: 'mid' });
+    <h3>Helpers</h3><p>The buttons above your cards show the combos you hold. Press one again to see the next option. You can choose cards before it is your turn. Rank, Suit and Combos arrange your hand. You can also drag cards yourself: select a few first and they move together. Reset puts everything back in rank order.</p></div>`, { cls: 'mid' });
   const R = ['3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A', '2'];
   $$('[data-c]', m.el).forEach((i) => { const x = i.dataset.c; i.replaceWith(cardEl(R.indexOf(x.slice(0, -1)) * 4 + 'DCHS'.indexOf(x.slice(-1)))); });
 }

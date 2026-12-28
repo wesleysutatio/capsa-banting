@@ -91,6 +91,7 @@ input::placeholder{color:#8aa39a;font-weight:500}
 .face.big{width:64px;height:64px;margin:0 auto}
 .modal:has(.face.big){text-align:center}
 .modal:has(.face.big) .row{justify-content:center}
+.modal:has(.face.big) h2{padding:0}
 .vol{display:grid;grid-template-columns:66px 1fr;align-items:center;font-weight:700}
 input[type=range]{appearance:none;-webkit-appearance:none;height:34px;background:none;width:100%}
 input[type=range]::-webkit-slider-runnable-track{height:8px;border-radius:5px;background:#071a17;border:1px solid #3d6d5e}
@@ -295,9 +296,9 @@ label{font-weight:700;display:flex;flex-direction:column;gap:5px}
 .hand .card::after{content:"";position:absolute;inset:0;border-radius:inherit;background:#0a1614;opacity:0;transition:opacity .2s}
 .hand .card.gray::after{opacity:.52}
 .hand .card.sel{box-shadow:0 8px 14px #0008,0 0 0 2.500px var(--amber)}
-.hand .card.held{transition:none;z-index:60!important;box-shadow:0 14px 24px #000a}
-.combos,.sort,.pass,.play,.picked{visibility:hidden;opacity:0;transition:opacity .2s}
-.active .combos,.active .sort,.active .pass,.active .play,.active .picked{visibility:visible;opacity:1}
+.hand .card.held{transition:none;box-shadow:0 14px 24px #000a}
+.combos,.sort,.reset,.pass,.play,.picked{visibility:hidden;opacity:0;transition:opacity .2s}
+.active .combos,.active .sort,.active .reset,.active .pass,.active .play,.active .picked{visibility:visible;opacity:1}
 .combos{position:absolute;overflow-x:auto;scrollbar-width:none;z-index:9;touch-action:pan-x}
 .combos::-webkit-scrollbar{display:none}
 .combos.more{-webkit-mask:linear-gradient(90deg,#0000,#000 14px calc(100% - 26px),#0000);mask:linear-gradient(90deg,#0000,#000 14px calc(100% - 26px),#0000)}
@@ -308,6 +309,12 @@ label{font-weight:700;display:flex;flex-direction:column;gap:5px}
 .combos button[aria-pressed=true]{background:var(--amber);border-color:var(--amber);color:var(--brown);font-weight:800}
 .combos i{font:800 11px/16px Fig;background:var(--brown);color:var(--butter);border-radius:8px;padding:0 6px}
 .sort{position:absolute;z-index:9;padding:2px;border-radius:9px}
+.reset{position:absolute;z-index:9;display:flex;align-items:center;gap:5px;height:32px;padding:0 9px;border-radius:9px;background:#071a17;color:#e9dfc8;font:800 12px/18px Fig}
+.reset svg{width:15px;height:15px}
+.land .reset{width:32px;padding:0;justify-content:center}
+.land .reset span{display:none}
+.reset::after{content:"";position:absolute;inset:-5px -3px}
+.reset:active{transform:scale(.94)}
 .sort button{padding:5px 8px;font-size:12px}
 .sort button[aria-pressed=true]{background:#e9dfc8;color:#1d3a32}
 .picked{position:absolute;text-align:center;font:400 19px/1.1 Shrik;color:var(--butter);z-index:9;pointer-events:none;white-space:nowrap}
@@ -318,6 +325,16 @@ label{font-weight:700;display:flex;flex-direction:column;gap:5px}
 @keyframes hint{to{box-shadow:0 4px 0 #72200f,0 0 20px 5px #ff7a4d}}
 .hint-line{position:absolute;left:50%;transform:translateX(-50%);font:700 13px/18px Fig;color:#ffe2a0;white-space:nowrap;z-index:9;background:#081614e0;border-radius:9px;padding:3px 12px;pointer-events:none}
 .yours .self .av{animation:pop .4s}
+/* your turn: the hand rises into a warm light */
+.glow{position:absolute;bottom:-40px;pointer-events:none;opacity:0;transition:opacity .35s;background:radial-gradient(closest-side,#ffc45e8c,#ffb74a40 55%,#0000)}
+.turnpill{position:absolute;z-index:9;pointer-events:none;visibility:hidden;background:var(--amber);color:var(--brown);font:800 13px/22px Fig;border-radius:12px;padding:0 11px;white-space:nowrap;box-shadow:0 0 16px 3px #ffb74a80;transform:translateX(-50%)}
+.port .turnpill{font-size:15px;line-height:26px;padding:0 16px}
+.myturn .turnpill{visibility:visible;animation:pill .45s cubic-bezier(.2,1.500,.4,1)}
+.port .stuck .turnpill,.port.stuck .turnpill{visibility:hidden}
+@keyframes pill{from{scale:.3;opacity:0}}
+.myturn .glow{opacity:1;animation:breathe 1.300s .4s infinite alternate ease-in-out}
+@keyframes breathe{to{opacity:.55}}
+.myturn .hand .card:not(.gray):not(.sel){box-shadow:0 2px 6px #0007,0 0 0 1.500px #ffce7a,0 0 13px #ffc45ea6}
 .backcard{position:absolute;left:0;top:0;width:36px;height:51px;border-radius:5px;background:#a5432f;border:2.500px solid var(--cream);overflow:hidden;transition:transform .34s cubic-bezier(.3,.6,.4,1),opacity .34s ease-in;z-index:7}
 .deck{position:absolute;left:50%;top:calc(50% - 60px);width:44px;height:62px;margin-left:-22px;border-radius:6px;background:#a5432f;border:3px solid var(--cream);box-shadow:2px 2px 0 #7a2d1e,3px 3px 0 var(--cream),5px 5px 0 #7a2d1e,6px 6px 0 var(--cream),9px 12px 18px #0009;animation:drop .25s;z-index:6;transition:opacity .25s}
 .deck.gone{opacity:0}
@@ -414,4 +431,4 @@ label{font-weight:700;display:flex;flex-direction:column;gap:5px}
 @keyframes tocold{50%{filter:brightness(2.500)}100%{background:linear-gradient(150deg,#d5eef3,#a8cfd8 60%,#7fb0bd);color:#2d5461;box-shadow:0 0 0 1px #5a8f9e}}
 .flip.cold .crack{display:block;opacity:0;animation:fade .3s 1.550s reverse forwards}
 #stage{container-type:size}
-@media (prefers-reduced-motion:reduce){.rays{animation:none}.cnt.few,.plus,.pass.hint{animation:none}}
+@media (prefers-reduced-motion:reduce){.rays{animation:none}.cnt.few,.plus,.pass.hint,.myturn .glow{animation:none}}

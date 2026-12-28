@@ -365,8 +365,21 @@ export class Room extends DurableObject {
 
   async save() {
     if (!this.s) return;
+    this.tellFree();
     await this.ctx.storage.put('s', this.s);
     await this.ctx.storage.setAlarm(Math.max(Date.now() + 10, this.nextAlarm()));
+  }
+
+  // Lets the Hub know when the number of joinable seats changes, one report at a time.
+  tellFree() {
+    const s = this.s;
+    const free = s.phase === 'lobby' ? s.seats.filter((x) => !x).length : 0;
+    if (s.free === free) return;
+    s.free = free;
+    this.telling = (this.telling || Promise.resolve())
+      .then(() => this.hub.tableFree(s.code, free))
+      .catch(() => { s.free = -1; });
+    this.ctx.waitUntil(this.telling);
   }
 
   async close() {
@@ -376,6 +389,7 @@ export class Room extends DurableObject {
     for (const w of this.ctx.getWebSockets()) { send(w, { t: 'closed', text: 'This table is closed.' }); try { w.close(1000); } catch { /* closed */ } }
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
+    await this.telling;
     await this.hub.roomClosed(code);
   }
 

@@ -30,7 +30,9 @@ export class TableScreen {
       <button class="nudge btn" hidden>Nudge</button>
       <div class="combos" role="group" aria-label="Your combinations"></div>
       <div class="sort seg" role="group" aria-label="Arrange cards"><button data-s="rank" data-quiet>Rank</button><button data-s="suit" data-quiet>Suit</button><button data-s="combos" data-quiet>Combos</button></div>
-      <div class="hand" aria-label="Your cards"></div>
+      <button class="reset" data-quiet aria-label="Reset your cards to rank order">${icon('reset')}<span>Reset</span></button>
+      <div class="glow"></div><div class="hand" aria-label="Your cards"></div>
+      <div class="turnpill">Your turn</div>
       <div class="self"></div><div class="picked"></div>
       <button class="btn red pass" data-quiet>PASS</button><button class="btn play" data-quiet>PLAY</button>
       <div class="over"></div>
@@ -39,7 +41,7 @@ export class TableScreen {
       <div class="offline" hidden>Reconnecting...</div>
     </div>`);
     const q = (s) => $(s, this.el);
-    this.ui = Object.fromEntries(['seats', 'pile', 'label', 'middle', 'low', 'nudge', 'combos', 'sort', 'hand', 'self', 'picked', 'pass', 'play', 'over', 'exit', 'rulesb', 'chatb', 'soundb', 'offline', 'wood']
+    this.ui = Object.fromEntries(['seats', 'pile', 'label', 'middle', 'low', 'nudge', 'combos', 'sort', 'reset', 'glow', 'turnpill', 'hand', 'self', 'picked', 'pass', 'play', 'over', 'exit', 'rulesb', 'chatb', 'soundb', 'offline', 'wood']
       .map((k) => [k, q('.' + k)]));
     fx.mount(this.el);
     const u = this.ui;
@@ -51,6 +53,7 @@ export class TableScreen {
     u.play.onclick = () => this.act('play');
     u.nudge.onclick = () => { this.ctrl.send({ t: 'nudge' }); u.nudge.disabled = true; setTimeout(() => { u.nudge.disabled = false; }, 3000); };
     u.sort.onclick = (e) => { const b = e.target.closest('[data-s]'); if (b) this.arrange(b.dataset.s, true); };
+    u.reset.onclick = () => this.reset();
     u.combos.onclick = (e) => { const b = e.target.closest('[data-t]'); if (b && !b.disabled) this.stepCombo(+b.dataset.t); };
     u.seats.onclick = (e) => {
       if (e.target.closest('.plus')) this.addFriend();
@@ -161,6 +164,7 @@ export class TableScreen {
     const was = this.st;
     this.st = st;
     this.busy = false;
+    this.sent = null;
     const { match } = st;
     this.el.dataset.phase = st.phase;
     this.el.classList.toggle('playing', !!match);
@@ -176,7 +180,7 @@ export class TableScreen {
       if (match.table) this.label(match.table.type, match.table.by, st); else this.ui.label.classList.remove('on');
       this.showLow(match.low);
       this.legal = match.turn === match.me ? legalPlays(this.asMatch(match), match.me) : null;
-      this.keepPicks();
+      this.keepPicks(match.turn === match.me && was?.match?.turn !== match.me);
       this.startClock();
       if (match.turn === match.me && (!was?.match || was.match.turn !== match.me || st.events.length)) this.myTurn();
       this.lead();
@@ -345,8 +349,11 @@ export class TableScreen {
     const lab = g.pileY + g.pw * 1.42 + 12;
     px(u.label, { top: lab });
     px(u.middle, { top: land ? (this.st.match ? g.pileY + 14 : 100 + big * 0.3) : (this.st.match ? g.pileY + 20 : g.wood[1] + 150), left: land ? 130 : 24, right: land ? 130 : 24 });
-    px(u.combos, land ? { left: 140, right: 166, top: g.rowY } : { left: 0, right: 0, top: g.rowY });
+    px(u.combos, land ? { left: 140, right: 206, top: g.rowY } : { left: 0, right: 0, top: g.rowY });
     px(u.sort, land ? { right: 9, left: 'auto', top: g.rowY + 1 } : { left: 12, right: 'auto', top: g.rowY + 41 });
+    px(u.reset, land ? { right: 172, left: 'auto', top: g.rowY + 1 } : { left: 186, right: 'auto', top: g.rowY + 41 });
+    px(u.glow, { left: land ? 90 : -20, right: land ? 90 : -20, top: g.handY - 34 });
+    px(u.turnpill, land ? { left: 54, top: H - 93 } : { left: W / 2, top: g.rowY - 43 });
     px(u.picked, land ? { right: 4, left: 'auto', top: H - 101, width: 142 } : { right: 14, left: 'auto', top: g.rowY + 43, width: 'auto' });
     px(u.self, land ? { left: 25, top: H - 140 } : { left: 'auto', right: 'auto', top: g.rowY + 36 });
     u.self.classList.toggle('mini', !land);
@@ -376,11 +383,13 @@ export class TableScreen {
     let sum = 0;
     for (const k of gaps) { sum += k; ends.add(sum - 1); }
     this.slots = [];
+    // Your cards rest a little lower and rise when it is your turn.
+    const y = g.handY + (this.legal ? 0 : view.land ? 12 : 9);
     order.forEach((c, i) => {
       const d = this.cards.get(c);
       this.slots.push(x);
-      if (c !== this.held) this.setPos(d, x, g.handY - (this.picked.has(c) ? 16 : 0));
-      d.style.zIndex = i + 1;
+      if (!this.held?.has(c)) this.setPos(d, x, y - (this.picked.has(c) ? 16 : 0));
+      d.style.zIndex = this.held?.has(c) ? 60 + i : i + 1;
       d.style.setProperty('--w', `${g.hw}px`);
       x += step + (ends.has(i) ? gap : 0);
     });
@@ -513,62 +522,76 @@ export class TableScreen {
     if (this.g) this.placeHand();
   }
 
-  // Tap to pick, drag to move a card somewhere else in your hand.
+  // Tap to pick. Drag a card to move it, or drag a picked card to move all picked cards together.
   dragging() {
     const h = this.ui.hand;
     let s = null;
+    const follow = () => {
+      const { g } = this;
+      const gap = Math.min(this.step1 || 26, 30);
+      const y = Math.max(g.handY - 60, Math.min(g.handY, s.py - g.hw * 0.7));
+      s.block.forEach((c, i) => this.setPos(this.cards.get(c), s.px - g.hw / 2 + (i - s.grip) * gap, y, s.block.length > 1 ? 0 : 3));
+    };
     h.addEventListener('pointerdown', (e) => {
       const d = e.target.closest('.card');
       if (!d || s) return;
       const [x, y] = toStage(e.clientX, e.clientY);
-      s = { id: e.pointerId, c: +d.dataset.c, d, x, y, moved: false };
+      s = { id: e.pointerId, c: +d.dataset.c, x, y, moved: false };
       h.setPointerCapture(e.pointerId);
     });
     h.addEventListener('pointermove', (e) => {
       if (!s || e.pointerId !== s.id) return;
-      const [x, y] = toStage(e.clientX, e.clientY);
-      if (!s.moved && Math.hypot(x - s.x, y - s.y) < 9) return;
+      [s.px, s.py] = toStage(e.clientX, e.clientY);
       if (!s.moved) {
+        if (Math.hypot(s.px - s.x, s.py - s.y) < 9) return;
         s.moved = true;
-        this.held = s.c;
-        this.groups = null;
-        this.sort = 'own';
+        s.block = this.picked.has(s.c) ? this.order.filter((c) => this.picked.has(c)) : [s.c];
+        this.held = new Set(s.block);
         this.arrange('own');
-        s.d.classList.add('held');
+        for (const c of s.block) this.cards.get(c)?.classList.add('held');
         sfx('tick');
       }
-      this.setPos(s.d, x - this.g.hw / 2, Math.max(this.g.handY - 60, Math.min(this.g.handY, y - this.g.hw * 0.7)), 3);
-      const at = this.order.indexOf(s.c);
-      let to = Math.round((x - this.g.hw / 2 - this.slots[0]) / (this.step1 || 1));
-      to = Math.max(0, Math.min(this.order.length - 1, to));
-      if (to !== at) {
-        this.order.splice(at, 1);
-        this.order.splice(to, 0, s.c);
+      s.block = s.block.filter((c) => this.cards.has(c)); // the clock may have played some of them
+      if (!s.block.length) return;
+      s.grip = Math.max(0, s.block.indexOf(s.c));
+      const rest = this.order.filter((c) => !s.block.includes(c));
+      const at = Math.round((s.px - this.g.hw / 2 - this.slots[0]) / (this.step1 || 1)) - s.grip;
+      const to = Math.max(0, Math.min(rest.length, at));
+      const next = [...rest.slice(0, to), ...s.block, ...rest.slice(to)];
+      if (next.join() !== this.order.join()) {
+        this.order = next;
         this.placeHand();
-        s.d.style.zIndex = 60;
         sfx('deal', { gain: 0.35 });
       }
+      follow();
     });
     const end = (e) => {
       if (!s || e.pointerId !== s.id) return;
-      const { c, d, moved } = s;
+      const { c, moved } = s;
       s = null;
       this.held = null;
-      d.classList.remove('held');
-      if (moved) this.placeHand();
-      else if (e.type === 'pointerup') this.toggle(c);
+      for (const d of this.cards.values()) d.classList.remove('held');
+      if (moved) { this.placeHand(); this.controls(); } else if (e.type === 'pointerup') this.toggle(c);
     };
     h.addEventListener('pointerup', end);
     h.addEventListener('pointercancel', end);
   }
 
+  // Back to rank order with nothing selected.
+  reset() {
+    this.picked.clear();
+    this.step = null;
+    this.stale = false;
+    this.arrange('rank', true);
+    this.controls();
+  }
+
   toggle(c) {
     if (!this.cards.has(c)) return;
     const on = !this.picked.has(c);
-    if (on && this.cards.get(c).classList.contains('gray')) {
-      this.cards.get(c).animate([{ translate: '0' }, { translate: '-4px' }, { translate: '4px' }, { translate: '0' }], 180);
-      return;
-    }
+    // Cards chosen before your turn that cannot be played make room for a new choice.
+    if (on && this.stale) this.picked.clear();
+    this.stale = false;
     if (on) this.picked.add(c); else this.picked.delete(c);
     sfx(on ? 'tick' : 'untick');
     this.step = null;
@@ -576,18 +599,28 @@ export class TableScreen {
     this.controls();
   }
 
-  keepPicks() {
+  // What you selected stays selected when your turn starts, even if it cannot be played.
+  keepPicks(starts) {
     for (const c of this.picked) if (!this.order.includes(c)) this.picked.delete(c);
-    if (this.legal) {
-      const ok = new Set(this.legal.flatMap((x) => x.cards));
-      if ([...this.picked].some((c) => !ok.has(c))) { this.picked.clear(); this.step = null; }
+    if (this.step) {
+      // The list of options changes with the table, so find the selected one again.
+      const key = [...this.picked].sort().join();
+      const list = this.combos().find((x) => x.t === this.step.t)?.list || [];
+      this.step = key ? { t: this.step.t, i: list.findIndex((x) => [...x.cards].sort().join() === key) } : null;
     }
+    if (!starts) return;
+    const ok = new Set(this.legal.flatMap((x) => x.cards));
+    this.stale = [...this.picked].some((c) => !ok.has(c));
+    const combo = classify([...this.picked]);
+    const why = combo && this.legal.length && whyNot(this.asMatch(this.st.match), this.st.me, combo);
+    if (why) toast(`${typeName(combo.type)}: ${why}`);
   }
 
   // The combo buttons: each press picks the next option, lowest first.
   combos() {
     const m = this.st.match;
-    const all = allCombos(m.hand, m.rules);
+    const hand = m.hand.filter((c) => this.cards.has(c) && !this.sent?.includes(c)); // not the ones on their way to the table
+    const all = allCombos(hand, m.rules);
     const mine = !!this.legal;
     const usable = options(mine ? this.legal : all, m.low);
     const types = [...new Set(all.map((c) => c.type))].sort((a, b) => a - b);
@@ -599,6 +632,7 @@ export class TableScreen {
     if (!list.length) return;
     const i = this.step?.t === t ? (this.step.i + 1) % list.length : 0;
     this.step = { t, i };
+    this.stale = false;
     this.picked = new Set(list[i].cards);
     sfx('tick', { rate: 1 + Math.min(i, 8) * 0.04 });
     this.placeHand();
@@ -613,6 +647,8 @@ export class TableScreen {
     const m = st?.match;
     const active = !!m && m.hand.length > 0 && !m.over;
     this.el.classList.toggle('active', active);
+    this.el.classList.toggle('myturn', active && !!this.legal && !this.busy);
+    this.el.classList.toggle('stuck', !!this.legal && !this.legal.length);
     if (!active) { u.picked.textContent = ''; return; }
     const mine = !!this.legal && !this.busy;
     const picked = classify([...this.picked]);
@@ -631,13 +667,15 @@ export class TableScreen {
       d.setAttribute('aria-pressed', this.picked.has(c));
     }
     if (mine && !this.legal.length && m.table) this.note('No cards can beat this. Press PASS.');
-    else this.note(view.land ? '' : m.passed[m.me] ? 'You passed. Wait for the next round.' : mine && m.table ? 'Your turn' : '');
+    else this.note(view.land ? '' : m.passed[m.me] ? 'You passed. Wait for the next round.' : '');
 
     const keep = u.combos.scrollLeft;
-    u.combos.innerHTML = `<div>${this.combos().map(({ t, list }) => {
-      const on = this.step?.t === t;
+    const html = `<div>${this.combos().map(({ t, list }) => {
+      const on = this.step?.t === t && this.step.i >= 0;
       return `<button data-t="${t}" data-quiet aria-pressed="${on}" ${list.length ? '' : 'disabled'}>${typeName(t)}${on ? `<i>${this.step.i + 1} of ${list.length}</i>` : ''}</button>`;
     }).join('')}</div>`;
+    // Only redrawn when it changes, so a tap is never lost while others play.
+    if (this.comboHtml !== html) { this.comboHtml = html; u.combos.innerHTML = html; }
     u.combos.scrollLeft = keep;
     u.combos.classList.toggle('more', u.combos.scrollWidth > u.combos.clientWidth + 2);
   }
@@ -656,7 +694,7 @@ export class TableScreen {
     const cards = [...this.picked];
     this.step = null;
     this.legal = null;
-    if (what === 'pass') this.picked.clear();
+    if (what === 'pass') this.picked.clear(); else this.sent = cards;
     this.placeHand();
     this.controls();
     this.ctrl.send(what === 'play' ? { t: 'play', cards } : { t: 'pass' });

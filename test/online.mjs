@@ -27,8 +27,9 @@ class Sock {
   }
   async send(m) { await this.ready; this.ws.send(JSON.stringify(m)); }
   next(ok, ms = 8000) {
+    const at = new Error().stack.split('\n').slice(2, 5).join(' ').replace(/file:\S*\//g, '');
     return new Promise((done, bad) => {
-      const t = setTimeout(() => bad(new Error('timeout waiting for ' + ok)), ms);
+      const t = setTimeout(() => bad(new Error('timeout waiting for ' + ok + ' ' + at)), ms);
       this.wait.push({ ok, done: (m) => { clearTimeout(t); done(m); } });
     });
   }
@@ -146,6 +147,59 @@ const tests = {
     assert.equal(s.room, null);
     [...ps, other].forEach((p) => { p.close(); p.room.close(); });
     step('leaving closes the table');
+  },
+
+  async joinRequests() {
+    const [a, b, c] = await Promise.all(['Ka', 'La', 'Ma'].map((n) => player(n + ' ' + uniq)));
+    const pal = (p, id) => p.social.friends.find((u) => u.id === id);
+    const social = (p, ok) => (p.social && ok(p.social) ? p.social : p.next((m) => m.t === 'social' && ok(m)));
+    const befriend = async (x, y) => {
+      await x.send({ t: 'add', who: y.me.name });
+      await social(y, (m) => m.requests.some((u) => u.id === x.me.id));
+      await y.send({ t: 'accept', id: x.me.id });
+      await social(x, (m) => m.friends.some((u) => u.id === y.me.id));
+    };
+    assert.match((await b.ask({ t: 'ask', id: a.me.id }, type('error'))).text, /your friends/);
+    await befriend(b, a);
+    await befriend(c, a);
+    assert.match((await b.ask({ t: 'ask', id: a.me.id }, type('error'))).text, /no empty seat/);
+
+    const { code } = await a.ask({ t: 'create', n: 2, rules: { timer: 0 } }, type('room'));
+    await sit(a, code);
+    await social(b, (m) => m.friends.some((u) => u.id === a.me.id && u.free === 1));
+    await b.send({ t: 'ask', id: a.me.id });
+    await social(a, (m) => m.asks.some((u) => u.id === b.me.id));
+    assert.deepEqual((await social(b, (m) => m.asked.length)).asked, [a.me.id]);
+    const no = b.next((m) => m.t === 'note' && /can't let you in/.test(m.text));
+    await a.send({ t: 'refuse', id: b.me.id });
+    await no;
+    await social(b, (m) => !m.asked.length);
+    assert.match((await b.ask({ t: 'ask', id: a.me.id }, type('error'))).text, /wait a moment/);
+    step('join request: only friends, only with a free seat, can be refused');
+
+    await sleep(8100);
+    await b.send({ t: 'ask', id: a.me.id });
+    await c.send({ t: 'ask', id: a.me.id });
+    await social(a, (m) => m.asks.length === 2);
+    const yes = b.next(type('invite'));
+    await a.send({ t: 'invite', id: b.me.id });
+    const inv = await yes;
+    assert.equal(inv.asked, true);
+    assert.equal(inv.room, code);
+    await social(a, (m) => !m.asks.some((u) => u.id === b.me.id));
+    const full = social(c, (m) => !m.asked.length && !m.friends.find((u) => u.id === a.me.id).free);
+    await sit(b, inv.room);
+    await full;
+    await social(a, (m) => !m.asks.length);
+    assert.equal(pal(c, a.me.id).playing, true);
+    assert.match((await c.ask({ t: 'ask', id: a.me.id }, type('error'))).text, /no empty seat/);
+    step('join request: accepted player gets the seat, others are cleared once it is full');
+    b.room.send({ t: 'leave' });
+    await social(c, (m) => m.friends.find((u) => u.id === a.me.id).free === 1);
+    a.room.send({ t: 'leave' });
+    await social(c, (m) => !m.friends.find((u) => u.id === a.me.id).playing);
+    step('the open seat shows up again when somebody leaves, and goes away with the table');
+    [a, b, c].forEach((p) => { p.close(); p.room?.close(); });
   },
 
   async timerRunsOut() {
