@@ -216,8 +216,9 @@ function rules(solo, n) {
   const s = backable('Rule Settings', () => players(solo));
   $('.what', s).textContent = `${solo ? 'Singleplayer' : 'Multiplayer'}, ${n} players`;
   const body = $('.body', s);
-  body.append(rulesForm(r, solo));
-  body.append(el(`<div class="go"><button class="btn">${solo ? 'Deal the cards' : 'Open the table'}</button>${solo ? '' : '<p>Next: invite your friends to the empty seats</p>'}</div>`));
+  const form = rulesForm(r, solo);
+  body.append(form);
+  (solo ? body : form).append(el(`<div class="go"><button class="btn">${solo ? 'Deal the cards' : 'Open the table'}</button>${solo ? '' : '<p>Next: invite your friends to the empty seats</p>'}</div>`));
   $('.go .btn', s).onclick = (e) => {
     store.write(key, r);
     if (solo) playSolo({ n, rules: r });

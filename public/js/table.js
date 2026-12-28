@@ -200,7 +200,7 @@ export class TableScreen {
   rel(seat) { return (seat - this.st.me + this.st.n) % this.st.n; }
   spot(seat) {
     const k = this.rel(seat);
-    if (!k) return 'me';
+    if (!k) return 'mine';
     return { 2: ['top'], 3: ['left', 'right'], 4: ['left', 'top', 'right'] }[this.st.n][k - 1];
   }
   seatEl(seat) { return $(`[data-seat="${seat}"]`, this.el); }
@@ -214,7 +214,7 @@ export class TableScreen {
       const pos = this.spot(i);
       if (!s) {
         const g = guests.shift();
-        return `<div class="seat ${pos} empty">${g ? `<span class="av wait">${avatar(g.avatar)}</span><span class="nm">${esc(g.name)} <em>invited</em></span>`
+        return `<div class="seat ${pos} empty">${g ? `<span class="av wait"><span class="face">${avatar(g.avatar)}</span></span><span class="nm">${esc(g.name)} <em>invited</em></span>`
           : `<button class="plus" aria-label="Add a friend">${icon('plus')}</button><span class="nm">Add friend</span>`}</div>`;
       }
       const place = m ? m.places.indexOf(i) : -1;
@@ -327,7 +327,7 @@ export class TableScreen {
       g.x1 = W - 7;
       g.pw = Math.min(100, 62 + big * 0.08);
       const top = 66;
-      const bottom = g.rowY - 14;
+      const bottom = this.st.match ? g.rowY - 14 : H - 70;
       g.wood = [12, top, 12, H - bottom];
       g.pileY = top + 118 + Math.max(0, bottom - top - 118 - 40 - g.pw * 1.42 - 56) * 0.5;
     }
@@ -631,7 +631,7 @@ export class TableScreen {
       d.setAttribute('aria-pressed', this.picked.has(c));
     }
     if (mine && !this.legal.length && m.table) this.note('No cards can beat this. Press PASS.');
-    else this.note(!view.land && m.passed[m.me] ? 'You passed. Wait for the next round.' : '');
+    else this.note(view.land ? '' : m.passed[m.me] ? 'You passed. Wait for the next round.' : mine && m.table ? 'Your turn' : '');
 
     const keep = u.combos.scrollLeft;
     u.combos.innerHTML = `<div>${this.combos().map(({ t, list }) => {
@@ -771,7 +771,7 @@ export class TableScreen {
     const side = x < view.W * 0.35 ? 'l' : x > view.W * 0.65 ? 'r' : 'c';
     b.classList.add(side);
     b.style.top = `${y + (side === 'c' ? 78 : 2)}px`;
-    if (side === 'l') b.style.left = `${x + 36}px`;
+    if (seat === this.st.me && this.st.match) { b.style.top = `${y - 38}px`; b.style.left = `${Math.max(12, x - 24)}px`; } else if (side === 'l') b.style.left = `${x + 36}px`;
     else if (side === 'r') b.style.right = `${view.W - x + 36}px`;
     else b.style.left = `${x}px`;
     $(`.bubble[data-of="${seat}"]`, this.el)?.remove();
@@ -794,6 +794,7 @@ export class TableScreen {
     this.cards.clear();
     this.lines = this.lines || [];
     this.sweep();
+    this.ui.label.classList.remove('on');
     this.el.classList.add('playing');
     this.el.dataset.phase = 'playing';
     this.showLow(false);
@@ -837,7 +838,7 @@ export class TableScreen {
     deck.classList.add('gone');
     setTimeout(() => deck.remove(), 300);
     await sleep(200);
-    if (this.sort !== 'rank') this.arrange(this.sort === 'own' ? 'rank' : this.sort);
+    this.arrange(this.sort === 'own' ? 'rank' : this.sort);
   }
 
   // ---------------------------------------------------------------- results and rules
@@ -863,9 +864,9 @@ export class TableScreen {
       <button class="btn again">Play again</button><div class="row">${st.host ? '<button class="ghost edit">Edit rules</button>' : ''}<button class="ghost bye">Leave</button></div></div>
       <ol>${last.places.map((p, i) => `<li class="panel${i === mine ? ' me' : ''}" style="animation-delay:${i * 90}ms"><b class="pl p${i}">${PLACE[i]}</b><span class="face">${avatar(p.avatar)}</span><div><b>${i === mine ? 'You' : esc(p.name)}</b><small>${p.left.length ? `${p.left.length} card${p.left.length > 1 ? 's' : ''} left` : `Finished ${['first', 'second', 'third'][i]}`}</small></div><span class="rest"></span></li>`).join('')}</ol></div>`;
     $$('li', u.over).forEach((li, i) => {
-      const cards = last.places[i].left;
+      const cards = [...last.places[i].left].sort((a, b) => a - b);
       cards.forEach((c) => { const d = cardEl(c); d.style.setProperty('--w', '34px'); $('.rest', li).append(d); });
-      $('.rest', li).style.setProperty('--gap', `${cards.length > 1 ? Math.min(-8, (Math.min(150, 34 * cards.length) - 34 * cards.length) / (cards.length - 1)) : 0}px`);
+      $('.rest', li).style.setProperty('--gap', `${cards.length > 1 ? Math.min(-8, (Math.min(view.land ? 150 : 104, 34 * cards.length) - 34 * cards.length) / (cards.length - 1)) : 0}px`);
     });
     $('.again', u.over).onclick = () => this.ctrl.send({ t: 'again' });
     $('.bye', u.over).onclick = () => this.leave(true);

@@ -41,7 +41,7 @@ export function show(node) {
   return node;
 }
 
-export function toast(text, { kind = '', ms = 3000 } = {}) {
+export function toast(text, { kind = '', ms = 2500 } = {}) {
   const box = $('#toasts');
   const t = el(`<div class="toast ${kind}">${esc(text)}</div>`);
   while (box.children.length > 2) box.firstChild.remove();

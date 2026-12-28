@@ -39,7 +39,10 @@ const type = (t) => (m) => m.t === t;
 
 async function player(name) {
   const h = new Sock('/ws/hub');
-  const { me } = await h.ask({ t: 'register', name, avatar: 'fox' }, type('welcome'));
+  const m = await h.ask({ t: 'register', name, avatar: 'fox' }, (x) => x.t === 'welcome' || x.t === 'error');
+  // The Hub allows 20 sign-ups an hour per network; restart wrangler dev to reset it.
+  if (m.t === 'error') throw new Error(`could not register ${name}: ${m.text}`);
+  const { me } = m;
   return Object.assign(h, { me });
 }
 async function sit(p, code) {
