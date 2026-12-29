@@ -286,6 +286,7 @@ export class Room extends DurableObject {
       s.last = {
         id: `${s.code}-${s.round}`,
         rules: s.rules,
+        low: s.match.low,
         places: s.match.places.map((i) => ({
           id: s.seats[i].id, name: s.seats[i].name, avatar: s.seats[i].avatar, left: s.match.hands[i],
         })),

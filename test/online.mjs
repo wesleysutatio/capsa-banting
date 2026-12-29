@@ -147,6 +147,7 @@ const tests = {
     ps.forEach((p) => auto(p.room));
     const [end] = await over;
     assert.equal(end.last.places.length, 4);
+    assert.equal(typeof end.last.low, 'boolean');
     assert.equal(end.last.places.slice(0, 3).every((x) => !x.left.length), true);
     assert.ok(end.last.places[3].left.length);
     assert.equal(end.rules.bomb, false);

@@ -68,6 +68,7 @@ export class LocalTable {
     this.last = {
       id: `solo-${Date.now()}`,
       rules: this.rules,
+      low: m.low,
       places: m.places.map((i) => ({ id: this.seats[i].id, name: this.seats[i].name, avatar: this.seats[i].avatar, left: m.hands[i] })),
     };
     if (this.pending) { this.rules = this.pending; this.pending = null; }

@@ -968,8 +968,8 @@ export class TableScreen {
       <button class="btn again">Play again</button><div class="row">${st.host ? '<button class="ghost edit">Edit rules</button>' : ''}<button class="ghost bye">Leave</button></div></div>
       <ol>${last.places.map((p, i) => `<li class="panel${i === mine ? ' me' : ''}" style="animation-delay:${i * 90}ms"><b class="pl p${i}">${PLACE[i]}</b><span class="face">${avatar(p.avatar)}</span><div><b>${i === mine ? 'You' : esc(p.name)}</b><small>${p.left.length ? `${p.left.length} card${p.left.length > 1 ? 's' : ''} left` : `Finished ${['first', 'second', 'third'][i]}`}</small></div><span class="rest"></span></li>`).join('')}</ol></div>`;
     $$('li', u.over).forEach((li, i) => {
-      const cards = [...last.places[i].left].sort((a, b) => a - b);
-      cards.forEach((c) => { const d = cardEl(c); d.style.setProperty('--w', '34px'); $('.rest', li).append(d); });
+      const cards = sortHand(last.places[i].left, 'rank', last.low, last.rules)[0]; // a lowest 2 goes first, frozen
+      cards.forEach((c) => { const d = cardEl(c); d.classList.toggle('ice', !!last.low && c >> 2 === TWO); d.style.setProperty('--w', '34px'); $('.rest', li).append(d); });
       $('.rest', li).style.setProperty('--gap', `${cards.length > 1 ? Math.min(-8, (Math.min(view.land ? 150 : 104, 34 * cards.length) - 34 * cards.length) / (cards.length - 1)) : 0}px`);
     });
     $('.again', u.over).onclick = () => this.ctrl.send({ t: 'again' });
