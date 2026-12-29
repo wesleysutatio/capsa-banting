@@ -17,9 +17,9 @@ const SHORT = { [T.TRIPLE]: 'Three of a Kind' };
 const typeName = (t) => SHORT[t] || TYPE_NAMES[t];
 
 export class TableScreen {
-  constructor({ solo, exit, addFriend, shareLink }) {
+  constructor({ solo, exit, addFriend, uninvite, shareLink }) {
     Object.assign(this, {
-      solo, exit, addFriend, shareLink, st: null, queue: [], busy: false, lines: [], unread: false,
+      solo, exit, addFriend, uninvite, shareLink, st: null, queue: [], busy: false, lines: [], unread: false,
       order: [], groups: null, sort: store.read('sort', 'rank'), picked: new Set(), cards: new Map(), pile: [], step: null,
     });
     this.el = el(`<div class="tbl">
@@ -59,8 +59,11 @@ export class TableScreen {
       if (e.target.closest('.plus')) this.addFriend();
       const k = e.target.closest('[data-kick]');
       if (k) this.kick(+k.dataset.kick);
+      const un = e.target.closest('[data-uninvite]');
+      if (un) this.uninvite(+un.dataset.uninvite);
     };
     this.dragging();
+    this.bubbles = new Map();
     this.off = onResize(() => this.place());
     this.clock = setInterval(() => this.tick(), 200);
     this.keys = (e) => {
@@ -221,12 +224,13 @@ export class TableScreen {
     const { st } = this;
     const m = st.match;
     const guests = [...st.invited];
+    const myId = st.seats[st.me]?.id;
     this.ui.seats.innerHTML = st.seats.map((s, i) => {
       if (i === st.me && m) return '';
       const pos = this.spot(i);
       if (!s) {
         const g = guests.shift();
-        return `<div class="seat ${pos} empty">${g ? `<span class="av wait"><span class="face">${avatar(g.avatar)}</span></span><span class="nm">${esc(g.name)} <em>invited</em></span>`
+        return `<div class="seat ${pos} empty">${g ? `<span class="av wait"><span class="face">${avatar(g.avatar)}</span>${g.by === myId || st.host ? `<button class="kick" data-uninvite="${g.id}" aria-label="Cancel the invitation for ${esc(g.name)}">${icon('close')}</button>` : ''}</span><span class="nm">${esc(g.name)} <em>invited</em></span>`
           : `<button class="plus" aria-label="Add a friend">${icon('plus')}</button><span class="nm">Add friend</span>`}</div>`;
       }
       const place = m ? m.places.indexOf(i) : -1;
@@ -371,6 +375,7 @@ export class TableScreen {
     this.placeNudge();
     this.placePile();
     this.placeHand(n);
+    for (const [seat, b] of this.bubbles) this.placeBubble(seat, b);
   }
 
   placeHand() {
@@ -823,20 +828,60 @@ export class TableScreen {
   }
 
   bubble(seat, b, ms) {
-    const s = this.seatEl(seat);
-    if (!s || !this.g) return;
-    const r = $('.av', s).getBoundingClientRect();
-    const [x, y] = toStage(r.left + r.width / 2, r.top);
-    const side = x < view.W * 0.35 ? 'l' : x > view.W * 0.65 ? 'r' : 'c';
-    b.classList.add(side);
-    b.style.top = `${y + (side === 'c' ? 78 : 2)}px`;
-    if (seat === this.st.me && this.st.match) { b.style.top = `${y - 38}px`; b.style.left = `${Math.max(12, x - 24)}px`; } else if (side === 'l') b.style.left = `${x + 36}px`;
-    else if (side === 'r') b.style.right = `${view.W - x + 36}px`;
-    else b.style.left = `${x}px`;
-    $(`.bubble[data-of="${seat}"]`, this.el)?.remove();
-    b.dataset.of = seat;
+    if (!this.st?.seats[seat] || !this.g) return;
+    this.bubbles.get(seat)?.remove();
+    this.bubbles.set(seat, b);
     this.el.append(b);
-    setTimeout(() => { b.classList.add('bye'); setTimeout(() => b.remove(), 220); }, ms);
+    this.placeBubble(seat, b);
+    setTimeout(() => {
+      b.classList.add('bye');
+      setTimeout(() => { b.remove(); if (this.bubbles.get(seat) === b) this.bubbles.delete(seat); }, 220);
+    }, ms);
+  }
+
+  // Where a player's face is right now, in stage units: at the table, or in the list of results.
+  faceOf(seat) {
+    const at = (e) => {
+      const r = e?.getBoundingClientRect();
+      if (!r?.width) return null;
+      const [x, y] = toStage(r.left, r.top);
+      return { x: x + r.width / view.s / 2, y, h: r.height / view.s };
+    };
+    const face = at($('.av', this.seatEl(seat) || document.createElement('i')));
+    if (face) return face;
+    const id = this.st.seats[seat]?.id;
+    const place = this.shown ? this.st.last.places.findIndex((p) => p.id === id) : -1;
+    const row = at($$('.res li .face', this.el)[place]);
+    return row && { ...row, row: true };
+  }
+
+  // Bubbles sit next to the face they belong to and always stay on the screen.
+  placeBubble(seat, b) {
+    const { W, H, land } = view;
+    b.classList.remove('l', 'r', 'c');
+    b.style.left = b.style.top = '0px';
+    const w = b.offsetWidth;
+    const h = b.offsetHeight;
+    const f = this.faceOf(seat);
+    let x = (W - w) / 2;
+    let y = this.st.match ? this.g.rowY - 52 - h : 60; // your own face is hidden when the phone is upright
+    if (f?.row) {
+      b.classList.add('l');
+      x = f.x + 20;
+      y = f.y + (f.h - h) / 2;
+    } else if (f && seat === this.st.me) {
+      b.classList.add(this.st.match ? 'l' : 'c');
+      x = this.st.match ? f.x - 24 : f.x - w / 2;
+      y = f.y + (this.st.match ? 6 : -4) - h;
+    } else if (f) {
+      const side = f.x < W * 0.35 ? 'l' : f.x > W * 0.65 ? 'r' : 'c';
+      b.classList.add(side);
+      x = side === 'l' ? f.x + 36 : side === 'r' ? f.x - 36 - w : f.x - w / 2;
+      y = f.y + (side === 'c' ? 78 : 2);
+    }
+    const right = this.chat && land ? W - 290 : W - 6; // the open chat covers that side
+    b.style.left = `${Math.max(6, Math.min(x, right - w))}px`;
+    b.style.top = `${Math.max(6, Math.min(y, H - 6 - h))}px`;
   }
 
   // ---------------------------------------------------------------- dealing

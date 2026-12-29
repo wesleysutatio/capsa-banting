@@ -34,7 +34,11 @@ export function layout() {
   document.body.classList.toggle('port', !land);
   for (const f of listeners) f();
 }
-export const toStage = (x, y) => [(x - view.x) / view.s, (y - view.y) / view.s];
+// Measured live, because phones can slide the page around while the keyboard is open.
+export const toStage = (x, y) => {
+  const r = $('#stage').getBoundingClientRect();
+  return [(x - r.left) / view.s, (y - r.top) / view.s];
+};
 
 export function show(node) {
   $('#screen').replaceChildren(node);
@@ -64,12 +68,13 @@ export function modal(html, { cls = '', onClose, sticky = false } = {}) {
   return { el: m, close };
 }
 
-export function ask(title, text, yes, no = 'Cancel') {
+export function ask(title, text, yes, no = 'Cancel', opened = null) {
   return new Promise((done) => {
     const m = modal(`<h2>${esc(title)}</h2><p>${esc(text)}</p><div class="row"><button class="ghost no">${esc(no)}</button><button class="btn yes">${esc(yes)}</button></div>`,
       { cls: 'small', onClose: () => done(false) });
     $('.no', m.el).onclick = m.close;
     $('.yes', m.el).onclick = () => { done(true); m.close(); };
+    opened?.(m);
   });
 }
 

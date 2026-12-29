@@ -68,11 +68,14 @@ function onHub(m) {
       app.social = m;
       app.online = true;
       refresh();
+      // Taken back, expired or closed while this phone was not connected.
+      if (app.invite && !m.invites.some((i) => i.room === app.invite.room)) uninvited(app.invite.room);
       if (app.befriending) { const who = app.befriending; app.befriending = null; if (+who !== app.me.id) hub.send({ t: 'add', who: `#${who}` }); }
       if (app.joining) { const code = app.joining; app.joining = null; join(code); }
       break;
     }
     case 'invite': invited(m); break;
+    case 'uninvited': uninvited(m.room); break;
     case 'room': join(m.code); break;
     case 'note': toast(m.text); if (m.ping) sfx('join'); break;
     case 'error':
@@ -233,6 +236,7 @@ function sit(solo) {
     solo,
     exit: () => { table.destroy(); if (app.table === table) home(); },
     addFriend: () => friends(true),
+    uninvite: (id) => hub.send({ t: 'uninvite', id }),
     shareLink: (code) => share("Join my Capsa Banting table!", `${location.origin}/?join=${code}`),
   });
   app.table?.destroy();
@@ -279,7 +283,8 @@ function joinRequests() {
 
 function invited(m) {
   sfx('join');
-  app.invite?.close();
+  app.invite?.box.close();
+  app.invite = null;
   if (m.asked && !app.table) { // you asked for this seat, so go straight there
     $$('.veil').forEach((v) => v.remove());
     app.friendsPanel = null;
@@ -289,15 +294,29 @@ function invited(m) {
   }
   const box = modal(`<span class="face big">${avatar(m.from.avatar)}</span><h2>${esc(m.from.name)} saved you a seat</h2><p>Join their table?</p><div class="row"><button class="ghost no">Not now</button><button class="btn yes">Join</button></div>`,
     { cls: 'small', sticky: true });
-  app.invite = box;
-  $('.no', box.el).onclick = () => { hub.send({ t: 'decline', room: m.room }); box.close(); };
+  const inv = { room: m.room, box }; // box: whichever pop-up about this invitation is open
+  app.invite = inv;
+  $('.no', box.el).onclick = () => { hub.send({ t: 'decline', room: m.room }); app.invite = null; box.close(); };
   $('.yes', box.el).onclick = async () => {
     box.close();
     const t = app.table;
-    if (t?.st?.phase === 'playing' && !await ask('Leave this match?', t.solo ? 'Your match is saved for later.' : 'A bot will play the rest of it for you.', 'Leave and join')) return;
+    if (t?.st?.phase === 'playing' && !await ask('Leave this match?', t.solo ? 'Your match is saved for later.' : 'A bot will play the rest of it for you.', 'Leave and join', 'Cancel', (b) => { inv.box = b; })) return;
+    if (app.invite !== inv) return; // taken back in the meantime
+    app.invite = null;
     if (t && !t.solo) t.ctrl.send({ t: 'leave' });
     join(m.room);
   };
+}
+
+// The invitation on screen was taken back.
+function uninvited(room) {
+  if (app.invite?.room !== room) return;
+  app.invite.box.close();
+  app.invite = null;
+  sfx('pass');
+  const p = modal('<h2>Your invitation has been cancelled</h2><button class="btn ok">OK</button>', { cls: 'small', sticky: true });
+  $('.ok', p.el).onclick = p.close;
+  setTimeout(p.close, 6000); // never in the way of a running match for long
 }
 
 // ---------------------------------------------------------------- friends
@@ -308,17 +327,20 @@ function friends(inviting = false) {
     <div class="flist"></div>
     <form class="line"><input placeholder="Name or #ID" aria-label="Friend's name or ID" autocomplete="off" spellcheck="false" maxlength="20" enterkeyhint="send"><button class="btn">Add</button></form>
     <button class="ghost wide link">${inviting ? 'Share invite link' : 'Share my friend link'}</button>`, { cls: 'mid', onClose: () => { app.friendsPanel = null; } });
-  const asked = new Set();
+  const asked = new Set(); // invited or taken back just now, before the table confirms it
+  const dropped = new Set();
   const row = (u, side, sub) => `<div class="friend${u.online ? '' : ' away'}"><span class="face">${avatar(u.avatar)}</span><div><b>${esc(u.name)}</b><small class="${u.online ? 'on' : ''}">${sub || (u.playing ? 'At a table' : u.online ? 'Online' : 'Offline')}</small></div>${side}</div>`;
   const draw = () => {
     const { friends: fs, requests, sent, asked: knocked = [] } = app.social;
     const seated = new Set((app.table?.st?.seats || []).filter(Boolean).map((s) => s.id));
-    const waiting = new Set([...asked, ...(app.table?.st?.invited || []).map((u) => u.id)]);
+    const guests = app.table?.st?.invited || [];
+    const waiting = new Set([...asked, ...guests.map((u) => u.id)].filter((id) => !dropped.has(id)));
+    const mayCancel = (id) => app.table?.st?.host || asked.has(id) || guests.some((g) => g.id === id && g.by === app.me.id);
     $('.flist', m.el).innerHTML = [
       ...requests.map((u) => row(u, `<button class="ghost" data-no="${u.id}">Decline</button><button class="btn" data-ok="${u.id}">Accept</button>`, 'Wants to be your friend')),
       ...fs.map((u) => row(u, !inviting ? (knocked.includes(u.id) ? `<em>Requested</em><button class="text" data-unask="${u.id}">Cancel</button>`
         : u.free ? `<button class="btn" data-ask="${u.id}">Request Join</button>` : `<button class="text" data-rm="${u.id}">Remove</button>`)
-        : seated.has(u.id) ? '<em>Seated</em>' : waiting.has(u.id) ? '<em>Waiting</em>' : `<button class="btn" data-inv="${u.id}">Invite</button>`,
+        : seated.has(u.id) ? '<em>Seated</em>' : waiting.has(u.id) ? `<em>Waiting</em>${mayCancel(u.id) ? `<button class="text" data-uninv="${u.id}">Cancel</button>` : ''}` : `<button class="btn" data-inv="${u.id}">Invite</button>`,
       !inviting && u.free ? `At a table, ${u.free} seat${u.free > 1 ? 's' : ''} open` : '')),
       ...sent.map((u) => row(u, `<button class="text" data-no="${u.id}">Cancel</button>`, 'Request sent')),
     ].join('') || `<p class="none">${inviting ? 'No friends here yet. Share the invite link below: whoever opens it becomes your friend and gets a seat.' : 'No friends here yet. Add one by name or ID, or share your link.'}</p>`;
@@ -330,7 +352,8 @@ function friends(inviting = false) {
     if (!d) return;
     if (d.ok) hub.send({ t: 'accept', id: +d.ok });
     if (d.no) hub.send({ t: 'reject', id: +d.no });
-    if (d.inv) { asked.add(+d.inv); hub.send({ t: 'invite', id: +d.inv }); draw(); }
+    if (d.uninv) { asked.delete(+d.uninv); dropped.add(+d.uninv); hub.send({ t: 'uninvite', id: +d.uninv }); draw(); }
+    if (d.inv) { asked.add(+d.inv); dropped.delete(+d.inv); hub.send({ t: 'invite', id: +d.inv }); draw(); }
     if (d.ask) hub.send({ t: 'ask', id: +d.ask });
     if (d.unask) hub.send({ t: 'unask', id: +d.unask });
     if (d.rm) {

@@ -116,6 +116,7 @@ export class Hub extends DurableObject {
         case 'refuse': return this.refuse(uid, m.id | 0);
         case 'create': return await this.createRoom(uid, m, ws, fail);
         case 'invite': return await this.invite(uid, m.id | 0, fail);
+        case 'uninvite': return await this.uninvite(uid, m.id | 0);
         case 'decline': return await this.decline(uid, String(m.room || ''));
         default: return undefined;
       }
@@ -231,6 +232,16 @@ export class Hub extends DurableObject {
     this.push(friend, { t: 'invite', room: me.room, asked, from: { id: me.id, name: me.name, avatar: me.avatar } });
     this.dropAsks('src = ?', friend);
     return this.refresh(friend, uid);
+  }
+
+  async uninvite(uid, friend) {
+    const { room } = this.user(uid);
+    if (!room) return;
+    if (await this.env.ROOM.get(this.env.ROOM.idFromName(room)).uninvited(uid, friend)) {
+      this.sql.exec('DELETE FROM invites WHERE dst = ? AND room = ?', friend, room);
+      this.push(friend, { t: 'uninvited', room });
+    }
+    this.refresh(friend, uid);
   }
 
   // ---- asking to join a friend's table

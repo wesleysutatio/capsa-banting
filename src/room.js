@@ -41,11 +41,23 @@ export class Room extends DurableObject {
     await this.save();
   }
 
-  async invited(by, user) {
+  async invited(by, guest) {
+    const user = { ...guest, by };
     const s = this.s;
     if (!s || s.phase !== 'lobby' || this.seatOf(by) < 0) return false;
     if (this.seatOf(user.id) >= 0 || s.seats.every(Boolean)) return false;
     s.invited = [...s.invited.filter((u) => u.id !== user.id), user].slice(-12);
+    await this.save();
+    this.broadcast();
+    return true;
+  }
+
+  // Taking an invitation back: whoever sent it can, and so can the host.
+  async uninvited(by, uid) {
+    const s = this.s;
+    const u = s?.invited.find((x) => x.id === uid);
+    if (!u || this.seatOf(by) < 0 || (u.by !== by && s.host !== by)) return false;
+    s.invited = s.invited.filter((x) => x.id !== uid);
     await this.save();
     this.broadcast();
     return true;

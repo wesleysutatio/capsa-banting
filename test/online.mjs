@@ -96,6 +96,22 @@ const tests = {
     assert.equal((await inv).room, code);
     step('friend request, accept and invite');
 
+    if (!ra.state.invited.length) await ra.next((m) => m.t === 'state' && m.invited.length);
+    assert.equal(ra.state.invited[0].by, a.me.id);
+    await c.send({ t: 'uninvite', id: b.me.id }); // a stranger can't
+    const calledOff = b.next(type('uninvited'));
+    const open = ra.next((m) => m.t === 'state' && !m.invited.length);
+    const none = b.next((m) => m.t === 'social' && !m.invites.length);
+    await sleep(300);
+    assert.equal(ra.state.invited.length, 1);
+    await a.send({ t: 'uninvite', id: b.me.id });
+    assert.equal((await calledOff).room, code);
+    await Promise.all([open, none]);
+    const again = b.next(type('invite'));
+    await a.send({ t: 'invite', id: b.me.id });
+    await again;
+    step('an invitation can be taken back and sent again');
+
     const pal2 = c.next((m) => m.t === 'social' && m.friends.length === 1);
     await sit(b, code);
     await sit(c, code);
