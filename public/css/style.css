@@ -299,15 +299,32 @@ label{font-weight:700;display:flex;flex-direction:column;gap:5px}
 .hand .card.held{transition:none;box-shadow:0 14px 24px #000a}
 .combos,.sort,.reset,.pass,.play,.picked{visibility:hidden;opacity:0;transition:opacity .2s}
 .active .combos,.active .sort,.active .reset,.active .pass,.active .play,.active .picked{visibility:visible;opacity:1}
-.combos{position:absolute;overflow-x:auto;scrollbar-width:none;z-index:9;touch-action:pan-x}
+.combos{position:absolute;overflow-x:auto;scrollbar-width:none;z-index:9;touch-action:pan-x;margin-top:-7px}
 .combos::-webkit-scrollbar{display:none}
 .combos.more{-webkit-mask:linear-gradient(90deg,#0000,#000 14px calc(100% - 26px),#0000);mask:linear-gradient(90deg,#0000,#000 14px calc(100% - 26px),#0000)}
-.combos>div{display:flex;gap:5px;width:max-content;margin:0 auto;padding:1px 10px}
-.combos button{display:flex;align-items:center;gap:6px;border-radius:16px;background:#0a2420e8;border:1.500px solid #7fae97;font:700 12.500px/19px Fig;padding:5px 9px;white-space:nowrap;transition:transform .08s}
+.combos>div{display:flex;gap:5px;width:max-content;margin:0 auto;padding:8px 10px}
+.combos.more>div{padding:8px 30px 8px 18px}
+.combos button{display:flex;align-items:center;gap:6px;border-radius:16px;background:#0a2420e8;border:1.500px solid #7fae97;font:700 12.500px/19px Fig;padding:5px 9px;white-space:nowrap;transition:transform .08s;scroll-margin:0 30px}
 .combos button:active{transform:scale(.94)}
 .combos button.no:not([aria-pressed=true]){opacity:.62;border-color:#3d6d5e;border-style:dashed}
-.combos button[aria-pressed=true]{background:var(--amber);border-color:var(--amber);color:var(--brown);font-weight:800}
-.combos i{font:800 11px/16px Fig;background:var(--brown);color:var(--butter);border-radius:8px;padding:0 6px}
+.combos button[aria-pressed=true]{background:#404745;border-color:#a9b4b0;color:#fff;font-weight:800}
+.combos i{font:800 11px/16px Fig;background:#1c2523;color:#fff;border-radius:8px;padding:0 6px}
+/* the big four: bronze, silver, gold and rainbow. Outline only while they cannot be played,
+   a tint when they can, and the full metal once selected. */
+.combos [data-t="7"]{--edge:#d98b4f;--tint:#d98b4f3d;--ink:#ffd9bb;--metal:linear-gradient(170deg,#f6c096,#c67a41 45%,#9a5528 60%,#d9925a)}
+.combos [data-t="8"]{--edge:#d3dde5;--tint:#d3dde53d;--ink:#fff;--metal:linear-gradient(170deg,#fff,#c3ced7 45%,#94a2ae 60%,#e3eaef)}
+.combos [data-t="9"]{--edge:#ffc93c;--tint:#ffc93c40;--ink:#ffeaa6;--metal:linear-gradient(170deg,#fff3b8,#ffcf45 45%,#dc9c12 60%,#ffdf7a)}
+.combos button:is([data-t="7"],[data-t="8"],[data-t="9"]){border-color:var(--edge);background:linear-gradient(var(--tint),var(--tint)),#0a2420;color:var(--ink);box-shadow:0 0 9px var(--tint)}
+.combos button.no:is([data-t="7"],[data-t="8"],[data-t="9"]):not([aria-pressed=true]){opacity:1;border-style:solid;border-color:var(--edge);background:#0a2420e8;color:#a9bab2;box-shadow:none}
+.combos button[aria-pressed=true]:is([data-t="7"],[data-t="8"],[data-t="9"]){background:var(--metal);color:#241204;box-shadow:0 0 12px var(--edge)}
+.combos button[data-t="10"]{--fill:linear-gradient(#17342fd9,#17342fd9);--bow:linear-gradient(90deg,#ff7a7a,#ffb14e,#ffe95e,#76e39a,#62cfff,#a99bff,#ff8fd6,#ff7a7a);position:relative;border-color:#0000;color:#fff;background:var(--fill) padding-box,var(--bow) border-box;background-size:auto,200% 100%;animation:rainbow 3s linear infinite,halo 3s linear infinite}
+.combos button.no[data-t="10"]:not([aria-pressed=true]){--fill:linear-gradient(#0a2420,#0a2420);opacity:1;border-style:solid;border-color:#0000;color:#a9bab2;animation:rainbow 6s linear infinite}
+.combos button[data-t="10"][aria-pressed=true]{--fill:linear-gradient(#0000,#0000);color:#1b1230}
+@keyframes rainbow{to{background-position:0 0,-200% 0}}
+@keyframes halo{0%,100%{box-shadow:0 0 11px 1px #ff8f8f99}25%{box-shadow:0 0 11px 1px #ffe95e99}50%{box-shadow:0 0 11px 1px #62cfff99}75%{box-shadow:0 0 11px 1px #c39bff99}}
+.combos [data-t="10"]:not(.no)::before,.combos [data-t="10"]:not(.no)::after,.combos [data-t="10"][aria-pressed=true]::before,.combos [data-t="10"][aria-pressed=true]::after{content:"";position:absolute;width:13px;height:13px;right:3px;top:-6px;background:#fff;clip-path:polygon(50% 0,60% 40%,100% 50%,60% 60%,50% 100%,40% 60%,0 50%,40% 40%);animation:twinkle 1.600s infinite ease-in-out;pointer-events:none}
+.combos [data-t="10"]::after{right:auto!important;top:auto!important;left:7px;bottom:-5px;width:10px!important;height:10px!important;animation-delay:.8s!important}
+@keyframes twinkle{0%,100%{scale:0;rotate:0deg}50%{scale:1;rotate:45deg}}
 .sort{position:absolute;z-index:9;padding:2px;border-radius:9px}
 .reset{position:absolute;z-index:9;display:flex;align-items:center;gap:5px;height:32px;padding:0 9px;border-radius:9px;background:#071a17;color:#e9dfc8;font:800 12px/18px Fig}
 .reset svg{width:15px;height:15px}
@@ -319,7 +336,10 @@ label{font-weight:700;display:flex;flex-direction:column;gap:5px}
 .sort button[aria-pressed=true]{background:#e9dfc8;color:#1d3a32}
 .picked{position:absolute;text-align:center;font:400 19px/1.1 Shrik;color:var(--butter);z-index:9;pointer-events:none;white-space:nowrap}
 .picked.dim{opacity:.45!important}
-.picked.long{font-size:15px;line-height:22px}
+.picked.long{font-size:15px;line-height:16px;white-space:normal;text-wrap:balance}
+.land .picked{display:grid;align-content:center;height:34px}
+.port .picked{display:grid;align-content:center;height:32px}
+.port .picked.long{font-size:13px;line-height:15px}
 .pass,.play{position:absolute;z-index:9;padding:0}
 .pass.hint{animation:hint 1s infinite alternate}
 @keyframes hint{to{box-shadow:0 4px 0 #72200f,0 0 20px 5px #ff7a4d}}
@@ -431,4 +451,4 @@ label{font-weight:700;display:flex;flex-direction:column;gap:5px}
 @keyframes tocold{50%{filter:brightness(2.500)}100%{background:linear-gradient(150deg,#d5eef3,#a8cfd8 60%,#7fb0bd);color:#2d5461;box-shadow:0 0 0 1px #5a8f9e}}
 .flip.cold .crack{display:block;opacity:0;animation:fade .3s 1.550s reverse forwards}
 #stage{container-type:size}
-@media (prefers-reduced-motion:reduce){.rays{animation:none}.cnt.few,.plus,.pass.hint,.myturn .glow{animation:none}}
+@media (prefers-reduced-motion:reduce){.rays{animation:none}.cnt.few,.plus,.pass.hint,.myturn .glow,.combos [data-t="10"],.combos [data-t="10"]::before,.combos [data-t="10"]::after{animation:none!important}}

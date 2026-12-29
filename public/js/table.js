@@ -362,7 +362,7 @@ export class TableScreen {
     px(u.reset, land ? { right: 172, left: 'auto', top: g.rowY + 1 } : { left: 186, right: 'auto', top: g.rowY + 41 });
     px(u.glow, { left: land ? 90 : -20, right: land ? 90 : -20, top: g.handY - 34 });
     px(u.turnpill, land ? { left: 54, top: H - 93 } : { left: W / 2, top: g.rowY - 43 });
-    px(u.picked, land ? { right: 4, left: 'auto', top: H - 101, width: 142 } : { right: 14, left: 'auto', top: g.rowY + 43, width: 'auto' });
+    px(u.picked, land ? { right: 4, left: 'auto', top: H - 101, width: 142 } : { right: 14, left: 'auto', top: g.rowY + 41, width: W - 276 });
     px(u.self, land ? { left: 25, top: H - 140 } : { left: 'auto', right: 'auto', top: g.rowY + 36 });
     u.self.classList.toggle('mini', !land);
     px(u.pass, land ? { left: 20, bottom: 14, width: 110, top: 'auto' } : { left: 14, bottom: 14, width: 118, top: 'auto' });
@@ -679,7 +679,7 @@ export class TableScreen {
     u.pass.classList.toggle('hint', mine && !this.legal.length);
     u.picked.classList.toggle('dim', !!why);
     u.picked.textContent = picked ? typeName(picked.type) : '';
-    u.picked.classList.toggle('long', (u.picked.textContent.length > 11));
+    u.picked.classList.toggle('long', (u.picked.textContent.length > 10));
 
     const ok = this.legal && new Set(this.legal.flatMap((c) => c.cards));
     for (const [c, d] of this.cards) {
