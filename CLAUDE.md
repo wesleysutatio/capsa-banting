@@ -18,3 +18,9 @@ This repository is public: never commit secrets.
   A bomb can only beat a Single 2, and only while 2 is highest.
 - Finish with a 2 OFF: the last play cannot be a Single, Pair or Three 2s, unless 2 is currently lowest.
 - A player who passes is out until the round ends. Nobody is skipped automatically.
+
+## Bots
+
+- `inOrder` in `public/shared/bots.js` applies to every level: lowest Single first while everyone has 4 or more cards,
+  middle or higher once somebody has 3 or 2 left, highest at 1 left.
+- After changing bots, run `scripts/order.mjs` and `scripts/tournament.mjs`: each level should still beat the one below.

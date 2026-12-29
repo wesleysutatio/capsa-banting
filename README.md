@@ -35,9 +35,10 @@ npm run dev
 ## Tests
 
 ```
-npm test                       # card rules
+npm test                       # card rules and bot habits
 node test/online.mjs           # the server; start "npm run dev" first
 node scripts/tournament.mjs    # bot strength
+node scripts/order.mjs         # do bots play their Singles in order?
 ```
 
 The server accepts 20 new players per hour from one network. If the online test reports that, restart `npm run dev`.

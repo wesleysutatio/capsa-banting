@@ -8,21 +8,93 @@ import { activeSeats, canPass, legalPlays, pass, play } from './match.js';
 
 // Returns the cards to play, or null to pass.
 export function chooseMove(m, seat, level, opts = {}) {
-  const legal = legalPlays(m, seat);
-  if (!legal.length) return null;
+  const all = legalPlays(m, seat);
+  if (!all.length) return null;
   const mayPass = canPass(m, seat);
+  let legal = inOrder(m, seat, all, level);
+  if (!legal.length) {
+    if (mayPass) return null;
+    legal = all;
+  }
   if (level === 'easy') return easy(m, seat, legal, mayPass, opts.rng || Math.random);
   if (level === 'medium') return medium(m, seat, legal, mayPass);
   if (level === 'hard') return rate(m, seat, legal, mayPass)[0].cards;
   return lookAhead(m, seat, legal, mayPass, opts);
 }
 
+// The order in which every bot, at every level, spends its Singles, Pairs and Threes.
+// While everyone still has many cards: from the lowest up. When somebody is running out:
+// higher ones, so that player cannot get rid of their last cards.
+// Leaves out the plays that break this order. Nothing left means: better to pass.
+function inOrder(m, seat, legal, level) {
+  const { low } = m;
+  const hand = m.hands[seat];
+  if (m.first !== null) return legal; // the first play is tied to the lowest card anyway
+  const finish = legal.filter((c) => c.cards.length === hand.length);
+  if (finish.length) return finish;
+  // Insane works out for itself when a higher card is worth it to take over a round.
+  if (m.table && level === 'insane') return legal;
+
+  const min = minOpponent(m, seat);
+  const { groups } = partition(hand, low, m.rules);
+  const known = new Set([...hand, ...m.seen]);
+  const beaten = (c) => { // could anyone still hold a higher Single?
+    for (let x = 0; x < 52; x++) if (!known.has(x) && cardValue(x, low) > cardValue(c.cards[0], low)) return true;
+    return m.rules.bomb && !low && c.rank === TWO && activeSeats(m).some((s) => s !== seat && m.hands[s].length >= 5);
+  };
+  const singles = legal.filter((c) => c.type === T.SINGLE);
+
+  // A Single nobody can beat, followed by the last cards in one go, wins on the spot.
+  if (level !== 'easy') {
+    const sure = singles.find((c) => {
+      const rest = classify(hand.filter((x) => x !== c.cards[0]));
+      return rest && !beaten(c) && (m.rules.triple || rest.type !== T.TRIPLE)
+        && (m.rules.finish2 || low || !rest.cards.every((x) => x >> 2 === TWO));
+    });
+    if (sure) return [sure];
+  }
+
+  let out = legal;
+  for (const type of [T.SINGLE, T.PAIR, T.TRIPLE]) {
+    const size = type; // one, two or three cards
+    const mine = out.filter((c) => c.type === type);
+    if (!mine.length) continue;
+    // Turns until the player with the fewest cards could finish on this kind of play. 0: they cannot follow at all.
+    const near = Math.max(0, min - size + 1);
+    const others = out.filter((c) => c.type !== type);
+    const loose = groups.filter((g) => g.type === type).map((g) => [...g.cards].sort().join());
+    let from = mine.filter((c) => loose.includes([...c.cards].sort().join()));
+
+    if (size === 1 && near === 1) {
+      // Somebody has one card left. Lead something they cannot follow, otherwise go as high as possible.
+      if (!m.table && others.some((c) => !isBomb(c))) { out = others; continue; }
+      const top = from.reduce((a, b) => (!a || strength(b, low) > strength(a, low) ? b : a), null);
+      if (!top || beaten(top)) from = mine;
+    } else if (!from.length) {
+      // Breaking up a bigger combination is a last resort when leading.
+      if (!m.table && others.length) { out = others; continue; }
+      if (m.table && (near >= 4 || !near)) {
+        // Early on, a Pair or Three may be split to follow, but never five cards that belong together.
+        const spare = new Set(groups.filter((g) => g.cards.length < 5).flatMap((g) => g.cards));
+        out = [...others, ...mine.filter((c) => c.cards.every((x) => spare.has(x)))];
+        continue;
+      }
+      from = mine;
+    }
+    from.sort((a, b) => strength(a, low) - strength(b, low));
+    const n = from.length - 1;
+    const at = near === 1 ? n : near === 2 ? Math.ceil(n / 2) : near === 3 ? Math.round(n / 3) : 0;
+    out = [...others, from[at]];
+  }
+  return out;
+}
+
 const lowCost = (c, low) => c.cards.reduce((t, x) => t + cardValue(x, low), 0) / c.cards.length;
 
 // Easy: plays whatever is cheapest, forgets good chances, rarely spots combos.
 function easy(m, seat, legal, mayPass, rng) {
-  if (mayPass && rng() < 0.25) return null;
-  let pool = legal.filter((c) => c.cards.length < 5 || rng() < 0.35);
+  if (mayPass && rng() < 0.35) return null;
+  let pool = legal.filter((c) => c.cards.length < 5 || rng() < 0.12);
   if (!pool.length) pool = mayPass && rng() < 0.5 ? [] : legal;
   if (!pool.length) return null;
   pool = [...pool].sort((a, b) => a.cards.length - b.cards.length || lowCost(a, m.low) - lowCost(b, m.low));
