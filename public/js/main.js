@@ -1,4 +1,5 @@
 // Starts the game and moves between screens.
+import { agoText } from '../shared/ago.js';
 import { cleanRules } from '../shared/engine.js';
 import { AVATARS, LAMP, avatar, cardEl, icon, kawung } from './art.js';
 import { sfx } from './audio.js';
@@ -48,6 +49,8 @@ function onHub(m) {
       app.me = me;
       app.online = true;
       hubFail = null;
+      if (isNew) store.write('since', Date.now()); // games before this belong to another player
+      tellPlayed();
       if (isNew || app.screen === 'welcome') home();
       break;
     }
@@ -66,6 +69,7 @@ function onHub(m) {
       break;
     case 'social': {
       app.social = m;
+      app.socialAt = Date.now();
       app.online = true;
       refresh();
       // Taken back, expired or closed while this phone was not connected.
@@ -83,6 +87,20 @@ function onHub(m) {
       break;
     default:
   }
+}
+
+// Friends see when you last played. The server knows about online matches by itself,
+// Singleplayer matches are reported from here (later, if this phone is offline now).
+function tellPlayed() {
+  const at = Math.max(store.read('played', 0), store.history[0]?.at || 0);
+  if (at > store.read('since', 0)) hub.send({ t: 'played', ago: Math.max(0, Date.now() - at) });
+}
+function soloPlayed(m) {
+  if (m.t !== 'state' || !m.events.length) return;
+  store.write('played', Date.now());
+  if (!app.online || (Date.now() - (app.told || 0) < 50000 && !m.events.some((e) => e.e === 'over'))) return;
+  app.told = Date.now();
+  tellPlayed();
 }
 
 function refresh() {
@@ -248,7 +266,7 @@ function sit(solo) {
 async function playSolo(opts) {
   if (!opts.saved && LocalTable.saved() && !await ask('Start a new match?', 'You have an unfinished match. Starting a new one replaces it.', 'New match')) return;
   const table = sit(true);
-  table.ctrl = new LocalTable({ ...opts, me: app.me }, (m) => table.message(m));
+  table.ctrl = new LocalTable({ ...opts, me: app.me }, (m) => { soloPlayed(m); table.message(m); });
   table.ctrl.start();
 }
 
@@ -326,10 +344,13 @@ function friends(inviting = false) {
   const m = modal(`<h2>${inviting ? 'Add a friend' : 'Friends'}</h2>
     <div class="flist"></div>
     <form class="line"><input placeholder="Name or #ID" aria-label="Friend's name or ID" autocomplete="off" spellcheck="false" maxlength="20" enterkeyhint="send"><button class="btn">Add</button></form>
-    <button class="ghost wide link">${inviting ? 'Share invite link' : 'Share my friend link'}</button>`, { cls: 'mid', onClose: () => { app.friendsPanel = null; } });
+    <button class="ghost wide link">${inviting ? 'Share invite link' : 'Share my friend link'}</button>`, { cls: 'mid', onClose: () => { app.friendsPanel = null; clearInterval(fresh); } });
+  const fresh = setInterval(() => { if (!m.el.isConnected) clearInterval(fresh); else if (app.online) hub.send({ t: 'social' }); }, 30000);
+  hub.send({ t: 'social' }); // so "last played" is up to date
   const asked = new Set(); // invited or taken back just now, before the table confirms it
   const dropped = new Set();
-  const row = (u, side, sub) => `<div class="friend${u.online ? '' : ' away'}"><span class="face">${avatar(u.avatar)}</span><div><b>${esc(u.name)}</b><small class="${u.online ? 'on' : ''}">${sub || (u.playing ? 'At a table' : u.online ? 'Online' : 'Offline')}</small></div>${side}</div>`;
+  const row = (u, side, sub, last = '') => `<div class="friend${u.online ? '' : ' away'}"><span class="face">${avatar(u.avatar)}</span><div><b>${esc(u.name)}</b><small class="${u.online ? 'on' : ''}">${sub || (u.playing ? 'At a table' : u.online ? 'Online' : 'Offline')}</small>${last}</div>${side}</div>`;
+  const lastPlayed = (u) => `<small>${u.played == null ? 'Last played: no record yet' : `Last played ${agoText(u.played + Date.now() - app.socialAt)}`}</small>`;
   const draw = () => {
     const { friends: fs, requests, sent, asked: knocked = [] } = app.social;
     const seated = new Set((app.table?.st?.seats || []).filter(Boolean).map((s) => s.id));
@@ -341,7 +362,7 @@ function friends(inviting = false) {
       ...fs.map((u) => row(u, !inviting ? (knocked.includes(u.id) ? `<em>Requested</em><button class="text" data-unask="${u.id}">Cancel</button>`
         : u.free ? `<button class="btn" data-ask="${u.id}">Request Join</button>` : `<button class="text" data-rm="${u.id}">Remove</button>`)
         : seated.has(u.id) ? '<em>Seated</em>' : waiting.has(u.id) ? `<em>Waiting</em>${mayCancel(u.id) ? `<button class="text" data-uninv="${u.id}">Cancel</button>` : ''}` : `<button class="btn" data-inv="${u.id}">Invite</button>`,
-      !inviting && u.free ? `At a table, ${u.free} seat${u.free > 1 ? 's' : ''} open` : '')),
+      !inviting && u.free ? `At a table, ${u.free} seat${u.free > 1 ? 's' : ''} open` : '', lastPlayed(u))),
       ...sent.map((u) => row(u, `<button class="text" data-no="${u.id}">Cancel</button>`, 'Request sent')),
     ].join('') || `<p class="none">${inviting ? 'No friends here yet. Share the invite link below: whoever opens it becomes your friend and gets a seat.' : 'No friends here yet. Add one by name or ID, or share your link.'}</p>`;
   };

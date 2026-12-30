@@ -11,6 +11,7 @@ import { parse, secureRandom, send } from './util.js';
 const STALE_MS = 11000; // no ping for this long counts as disconnected
 const TAKEOVER_MS = 15000; // with the timer off, a bot steps in after this long
 const START_MS = 3200;
+const PLAYED_MS = 50000; // how often a running match updates "last played"
 const EMPTY_MS = 30 * 60 * 1000;
 const EMOTES = ['😂', '😭', '😎', '😡', '🔥', '👏'];
 
@@ -211,7 +212,10 @@ export class Room extends DurableObject {
     if (!s) return;
     const seat = this.seatOf(uid);
     if (seat < 0) return;
-    if (s.phase === 'playing') Object.assign(s.seats[seat], { left: true, ai: true });
+    if (s.phase === 'playing') {
+      this.notePlayed(true);
+      Object.assign(s.seats[seat], { left: true, ai: true });
+    }
     else s.seats[seat] = null;
     if (s.host === uid) {
       const next = s.seats.find((x) => x && !x.left && x.id !== uid);
@@ -268,6 +272,15 @@ export class Room extends DurableObject {
     this.startClock(DEAL_MS);
     await this.save();
     this.broadcast([{ e: 'deal' }]);
+    this.notePlayed(true);
+  }
+
+  // Tells the Hub who is playing right now, without holding up the match.
+  notePlayed(now) {
+    if (!now && Date.now() - (this.noted || 0) < PLAYED_MS) return;
+    this.noted = Date.now();
+    const ids = this.s.seats.filter((x) => x && !x.left && !x.ai).map((x) => x.id);
+    if (ids.length) this.ctx.waitUntil(this.hub.played(ids).catch(() => {}));
   }
 
   // Sets when the current player's time ends, or when a bot will move for them.
@@ -282,6 +295,7 @@ export class Room extends DurableObject {
   async after(events) {
     const s = this.s;
     const ms = events.reduce((t, e) => t + eventMs(e), 0);
+    this.notePlayed(s.match.over);
     if (s.match.over) {
       s.last = {
         id: `${s.code}-${s.round}`,

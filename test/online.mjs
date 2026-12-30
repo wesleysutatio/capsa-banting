@@ -121,6 +121,8 @@ const tests = {
     await sit(d, code);
     await started;
     await sleep(100);
+    const bo = (await a.ask({ t: 'social' }, type('social'))).friends.find((u) => u.id === b.me.id);
+    assert.ok(bo.played >= 0 && bo.played < 5000, 'last played: ' + bo.played);
     const hands = ps.map((p) => p.room.state.match.hand);
     assert.equal(new Set(hands.flat()).size, 52);
     for (const p of ps) {

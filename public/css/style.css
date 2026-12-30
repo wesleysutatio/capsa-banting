@@ -189,6 +189,7 @@ label{font-weight:700;display:flex;flex-direction:column;gap:5px}
 
 /* friends, history, help */
 .flist,.hlist{display:flex;flex-direction:column;gap:9px;max-height:200px;overflow:auto;scrollbar-width:thin;scrollbar-color:#3d6d5e #0000;touch-action:pan-y}
+.land .flist{max-height:160px}
 .port .flist,.port .hlist{max-height:380px}
 .friend{display:flex;align-items:center;gap:10px}
 .friend .face{width:38px;height:38px}

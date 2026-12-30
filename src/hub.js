@@ -20,6 +20,7 @@ export class Hub extends DurableObject {
       CREATE TABLE IF NOT EXISTS invites(dst INTEGER, room TEXT, src INTEGER, at INTEGER, PRIMARY KEY(dst, room)) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS tables(code TEXT PRIMARY KEY, free INTEGER NOT NULL) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS asks(src INTEGER, dst INTEGER, room TEXT, at INTEGER, PRIMARY KEY(src, dst)) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS plays(id INTEGER PRIMARY KEY, at INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS req_dst ON requests(dst);
     `);
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
@@ -61,9 +62,13 @@ export class Hub extends DurableObject {
     const on = this.online();
     const mine = this.user(uid).room;
     const row = (id) => { const { room, ...u } = this.user(id); return { ...u, online: on.has(id), playing: !!room }; };
-    // Friends also see whether there is a seat for them at your table.
-    const pal = (id) => { const { room } = this.user(id); return { ...row(id), free: on.has(id) && room !== mine ? this.free(room) : 0 }; };
     const now = Date.now();
+    // Friends also see whether there is a seat for them at your table, and how long ago you played.
+    const pal = (id) => {
+      const { room } = this.user(id);
+      const at = this.one('SELECT at FROM plays WHERE id = ?', id)?.at;
+      return { ...row(id), free: on.has(id) && room !== mine ? this.free(room) : 0, played: at ? Math.max(0, now - at) : null };
+    };
     this.sql.exec('DELETE FROM invites WHERE at < ?', now - INVITE_MS);
     this.sql.exec('DELETE FROM asks WHERE at < ?', now - INVITE_MS);
     return {
@@ -99,6 +104,8 @@ export class Hub extends DurableObject {
       }
       const uid = at.uid;
       switch (m.t) {
+        case 'social': return this.refresh(uid);
+        case 'played': return m.ago >= 0 && m.ago < 1e12 ? this.played([uid], +m.ago) : undefined; // Singleplayer
         case 'profile': return this.profile(uid, m, fail);
         case 'add': return this.addFriend(uid, String(m.who || ''), ws, fail);
         case 'accept': return this.accept(uid, m.id | 0);
@@ -291,6 +298,13 @@ export class Hub extends DurableObject {
   }
 
   // ---- called by Rooms
+
+  // Remembers when these players last played. A later time always wins.
+  played(uids, ago = 0) {
+    for (const uid of uids) {
+      this.sql.exec('INSERT INTO plays(id, at) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET at = MAX(at, excluded.at)', uid, Math.floor(Date.now() - ago));
+    }
+  }
 
   async verify(token) {
     if (typeof token !== 'string' || token.length !== 16) return null;
