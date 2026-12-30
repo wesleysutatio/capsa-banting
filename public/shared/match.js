@@ -136,12 +136,15 @@ export function timeoutMove(m, seat) {
 }
 
 // The match as one seat is allowed to see it.
+// Nobody sees another hand, with one exception: when the host turned on `reveal`,
+// a player who has finished may watch the hands of those still playing.
 export function matchView(m, seat, showCounts = true) {
+  const open = !!m.rules.reveal && !m.over && m.places.includes(seat);
   return {
     n: m.n,
     me: seat,
     hand: m.hands[seat],
-    counts: m.hands.map((h, i) => (showCounts || i === seat || m.over ? h.length : null)),
+    counts: m.hands.map((h, i) => (showCounts || open || i === seat || m.over ? h.length : null)),
     turn: m.turn,
     table: m.table,
     passed: m.passed,
@@ -151,6 +154,7 @@ export function matchView(m, seat, showCounts = true) {
     over: m.over,
     rules: m.rules,
     leftover: m.over ? m.hands : null,
+    open: open ? m.hands : null,
   };
 }
 

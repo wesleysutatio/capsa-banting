@@ -84,6 +84,7 @@ const ICONS = {
   back: '<path d="M15 4l-8 8 8 8"/>',
   exit: '<path d="M10 4H5v16h5M9 12h11M16 8l4 4-4 4"/>',
   close: '<path d="M5 5l14 14M19 5L5 19"/>',
+  eye: '<path d="M2 12s3.500-7 10-7 10 7 10 7-3.500 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   person: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-5 4-7 8-7s8 2 8 7"/>',
 };

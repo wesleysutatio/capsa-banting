@@ -10,6 +10,7 @@ export const RULES = [
   { k: 'finish2', name: 'Finish with a 2', opts: ONOFF, text: 'Your last play can be a Single, Pair or Three 2s. When OFF, that only works while 2 is the lowest card.' },
   { k: 'timer', name: 'Timer', only: 'multi', opts: [[10, '10s'], [15, '15s'], [20, '20s'], [0, 'OFF']], text: 'How long each player has to make a move.' },
   { k: 'counts', name: 'Display Opponent Cards', only: 'multi', opts: ONOFF, text: 'Shows how many cards each opponent still has.' },
+  { k: 'reveal', name: 'Show Opponent Remaining Cards', opts: ONOFF, text: "Once you finish, watch the others' cards. For 3-4 players." },
   { k: 'ai', name: 'AI Difficulty', only: 'solo', opts: [['easy', 'Easy'], ['medium', 'Medium'], ['hard', 'Hard'], ['insane', 'Insane']], text: 'How clever the bots are. They never see your cards, even on Insane.' },
 ];
 export const rulesFor = (solo) => RULES.filter((r) => !r.only || r.only === (solo ? 'solo' : 'multi'));
@@ -18,7 +19,7 @@ export const ruleChanges = (a, b, solo) => rulesFor(solo).filter((r) => a[r.k] !
 export const ruleChips = (rules, solo) => rulesFor(solo).map((r) => `<span>${r.name} <b>${word(r, rules[r.k])}</b></span>`).join('');
 
 export function rulesForm(rules, solo, onChange) {
-  const box = el(`<div class="rules">${rulesFor(solo).map((r) => `<div class="rule"><div class="rt"><h3>${r.name}</h3>
+  const box = el(`<div class="rules">${rulesFor(solo).map((r) => `<div class="rule"><div class="rt${r.opts.length > 2 ? '' : ' two'}"><h3>${r.name}</h3>
     <div class="seg${r.opts.length > 2 ? ' wide' : ''}" data-k="${r.k}" role="group" aria-label="${r.name}">${r.opts.map(([v, t], i) => `<button data-i="${i}" data-quiet class="${t === 'OFF' ? 'neg' : ''}" aria-pressed="${rules[r.k] === v}">${t}</button>`).join('')}</div></div>
     <p>${r.text}</p></div>`).join('')}</div>`);
   box.addEventListener('click', (e) => {
@@ -53,7 +54,7 @@ export function soundPanel() {
   });
 }
 
-const PHRASES = ['Nice one!', 'Hurry up!', 'So close...', 'Good game', 'Not again!', 'Who has 2s?', 'One more round?'];
+const PHRASES = ['Last Game', 'Nice one!', 'Hurry up!', 'So close...', 'Good game', 'Not again!', 'Who has 2s?', 'One more round?'];
 const EMOTES = ['😂', '😭', '😎', '😡', '🔥', '👏'];
 
 export function chatPanel({ lines, send, onClose }) {

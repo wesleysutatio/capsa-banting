@@ -84,7 +84,7 @@ export class LocalTable {
     const t0 = performance.now();
     const move = await this.think(m, seat);
     // Bots do not rush: they take a natural moment, a little less once you are out.
-    const pace = m.places.includes(0) ? 450 : 650 + Math.random() * 650;
+    const pace = m.places.includes(0) && !m.rules.reveal ? 450 : 650 + Math.random() * 650;
     await new Promise((r) => { this.timer = setTimeout(r, Math.max(60, wait + pace - (performance.now() - t0))); });
     if (this.stopped || this.match !== m) return;
     this.after(move ? play(m, seat, move) : pass(m, seat));

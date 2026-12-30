@@ -137,7 +137,7 @@ const tests = {
     const turn = ps.find((p) => p.room.state.match.turn !== p.room.state.me);
     assert.match((await turn.room.ask({ t: 'play', cards: [turn.room.state.match.hand[0]] }, type('error'))).text, /not your turn/);
     await b.room.send({ t: 'rules', rules: { bomb: false } });
-    const pend = await ra.ask({ t: 'rules', rules: { timer: 20, bomb: false } }, (m) => m.t === 'state' && m.pending);
+    const pend = await ra.ask({ t: 'rules', rules: { timer: 20, bomb: false, reveal: true } }, (m) => m.t === 'state' && m.pending);
     assert.equal(pend.rules.bomb, true);
     assert.equal(pend.pending.bomb, false);
     const heard = d.room.next(type('chat'));
@@ -148,6 +148,7 @@ const tests = {
     const over = Promise.all(ps.map((p) => p.room.next((m) => m.t === 'state' && m.last && m.phase === 'lobby', 30000)));
     ps.forEach((p) => auto(p.room));
     const [end] = await over;
+    assert.ok(ps.every((p) => p.room.log.every((m) => !m.match?.open)), 'rule off: no open hands');
     assert.equal(end.last.places.length, 4);
     assert.equal(typeof end.last.low, 'boolean');
     assert.equal(end.last.places.slice(0, 3).every((x) => !x.left.length), true);
@@ -161,6 +162,20 @@ const tests = {
     for (const p of ps) await p.room.send({ t: 'again' });
     await re;
     step('Play again starts a new match at the same table');
+
+    const from = ps.map((p) => p.room.log.length - 1);
+    const over2 = Promise.all(ps.map((p) => p.room.next((m) => m.t === 'state' && m.last && m.phase === 'lobby', 30000)));
+    ps.forEach((p) => auto(p.room));
+    await over2;
+    let watched = 0;
+    ps.forEach((p, i) => p.room.log.slice(from[i]).forEach(({ match: m }) => {
+      if (!m || m.over) return;
+      assert.equal(!!m.open, m.places.includes(m.me), 'only players who are out see the other hands');
+      assert.equal(m.leftover, null);
+      if (m.open) { watched++; assert.deepEqual(m.open.map((h) => h.length), m.counts); }
+    }));
+    assert.ok(watched > 3);
+    step('Show Opponent Remaining Cards: only for players who have finished');
     ps.forEach((p) => p.room.send({ t: 'leave' }));
     const s = await a.next((m) => m.t === 'social' && !m.room);
     assert.equal(s.room, null);

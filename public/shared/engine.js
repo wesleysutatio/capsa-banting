@@ -16,7 +16,7 @@ export const TYPE_NAMES = {
   7: 'Four of a Kind', 8: 'Straight Flush', 9: 'Royal Flush', 10: 'Royal Straight Flush',
 };
 
-export const DEFAULT_RULES = { triple: true, bomb: true, finish2: true, timer: 15, counts: true, ai: 'medium' };
+export const DEFAULT_RULES = { triple: true, bomb: true, finish2: true, timer: 15, counts: true, reveal: false, ai: 'medium' };
 
 export function cleanRules(r = {}) {
   const d = DEFAULT_RULES;
@@ -27,6 +27,7 @@ export function cleanRules(r = {}) {
     finish2: bool(r.finish2, d.finish2),
     timer: [0, 10, 15, 20].includes(r.timer) ? r.timer : d.timer,
     counts: bool(r.counts, d.counts),
+    reveal: bool(r.reveal, d.reveal),
     ai: ['easy', 'medium', 'hard', 'insane'].includes(r.ai) ? r.ai : d.ai,
   };
 }

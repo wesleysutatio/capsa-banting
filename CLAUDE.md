@@ -5,7 +5,7 @@ This repository is public: never commit secrets.
 
 - `npm run dev`, `npm test`, `node test/online.mjs` (needs the dev server on port 8787).
 - All rules live in `public/shared` and must stay free of browser and server APIs, because both use them.
-- The server never sends a player anyone else's cards. Keep it that way (`matchView`).
+- The server never sends a player anyone else's cards. Keep it that way (`matchView`). The one exception: with "Show Opponent Remaining Cards" (`reveal`) on, a player who has finished gets the open hands of the others. Players still in the match never do.
 - `public/js/local.js` sends the same messages as `src/room.js`, so change both together.
 - When a cached file in `public/audio`, `public/fonts` or `public/icons` changes, raise `CACHE` in `public/sw.js`.
 

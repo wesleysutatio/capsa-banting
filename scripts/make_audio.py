@@ -1,7 +1,8 @@
-"""Creates every sound in the game from scratch: three lo-fi tracks and the effects.
+"""Creates every sound in the game from scratch: four lo-fi tracks and the effects.
 
     pip install numpy scipy imageio-ffmpeg
-    python3 scripts/make_audio.py
+    python3 scripts/make_audio.py            # everything
+    python3 scripts/make_audio.py kopi       # only the named tracks
 
 Everything is synthesised here, so there are no samples and no licences to worry about.
 """
@@ -122,6 +123,10 @@ TRACKS = {
     "midnight": dict(seed=23, bpm=78, scale=[62, 64, 66, 69, 71, 74, 76, 78], brush="snare", chords=[
         (43, [59, 62, 66, 69]), (42, [57, 61, 64, 69]), (40, [59, 62, 66, 67]), (45, [59, 61, 64, 67]),
         (43, [57, 59, 62, 66]), (47, [57, 62, 64, 66]), (40, [55, 59, 62, 66]), (45, [57, 59, 62, 67])]),
+    "kopi": dict(seed=37, bpm=84, scale=[60, 62, 65, 67, 69, 72, 74, 77], brush="rim",
+                 motif=[(0.5, 0), (1.0, 1), (2.0, 2), (2.5, 1), (3.5, 0)], chords=[
+        (41, [57, 60, 64, 67]), (38, [57, 60, 64, 65]), (43, [58, 62, 65, 69]), (36, [58, 62, 64, 69]),
+        (45, [55, 60, 64, 67]), (38, [54, 60, 64, 69]), (43, [58, 62, 65, 70]), (36, [58, 60, 65, 67])]),
 }
 BARS = 24
 
@@ -135,7 +140,7 @@ def song(name):
     keys, lead, low, drums = (np.zeros((int((length + 5) * SR), 2)) for _ in range(4))
     swing = 0.13 * beat
     hum = lambda s=0.006: rng.normal(0, s)
-    motif = [(0.0, 0), (1.5, 2), (2.0, 1), (3.0, -1)]
+    motif = p.get("motif", [(0.0, 0), (1.5, 2), (2.0, 1), (3.0, -1)])
     sc = p["scale"]
     at_note = 4
     for b in range(BARS):
@@ -339,7 +344,8 @@ def report(name, x):
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     with ProcessPoolExecutor() as ex:
-        jobs = [ex.submit(fx)] + [ex.submit(song, n) for n in TRACKS]
+        only = sys.argv[1:]
+        jobs = [ex.submit(song, n) for n in only or TRACKS] + ([] if only else [ex.submit(fx)])
         for j in jobs:
             print(j.result())
     sys.exit(0)

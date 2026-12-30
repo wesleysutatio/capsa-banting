@@ -31,6 +31,7 @@ export class TableScreen {
       <div class="combos" role="group" aria-label="Your combinations"></div>
       <div class="sort seg" role="group" aria-label="Arrange cards"><button data-s="rank" data-quiet>Rank</button><button data-s="suit" data-quiet>Suit</button><button data-s="combos" data-quiet>Combos</button></div>
       <button class="reset" data-quiet aria-label="Reset your cards to rank order">${icon('reset')}<span>Reset</span></button>
+      <div class="peeks"></div><div class="watch" hidden></div>
       <div class="glow"></div><div class="hand" aria-label="Your cards"></div>
       <div class="turnpill">Your turn</div>
       <div class="self"></div><div class="picked"></div>
@@ -41,7 +42,7 @@ export class TableScreen {
       <div class="offline" hidden>Reconnecting...</div>
     </div>`);
     const q = (s) => $(s, this.el);
-    this.ui = Object.fromEntries(['seats', 'pile', 'label', 'middle', 'low', 'nudge', 'combos', 'sort', 'reset', 'glow', 'turnpill', 'hand', 'self', 'picked', 'pass', 'play', 'over', 'exit', 'rulesb', 'chatb', 'soundb', 'offline', 'wood']
+    this.ui = Object.fromEntries(['seats', 'pile', 'label', 'middle', 'low', 'nudge', 'combos', 'sort', 'reset', 'peeks', 'watch', 'glow', 'turnpill', 'hand', 'self', 'picked', 'pass', 'play', 'over', 'exit', 'rulesb', 'chatb', 'soundb', 'offline', 'wood']
       .map((k) => [k, q('.' + k)]));
     fx.mount(this.el);
     const u = this.ui;
@@ -64,6 +65,7 @@ export class TableScreen {
     };
     this.dragging();
     this.bubbles = new Map();
+    this.open = new Map(); // hands you may watch after finishing: seat -> { el, tray, cards, order }
     this.off = onResize(() => this.place());
     this.clock = setInterval(() => this.tick(), 200);
     this.keys = (e) => {
@@ -154,10 +156,11 @@ export class TableScreen {
       this.stopClock();
       sfx('pass');
       this.seatEl(ev.seat)?.classList.add('passed');
+      this.open.get(ev.seat)?.el.classList.add('passed');
       await sleep(260);
     } else if (ev.e === 'finish') {
       sfx(ev.seat === st.me ? 'win' : 'finish');
-      if (ev.seat === st.me) { fx.celebrate(); toast(`You finished ${PLACE[ev.place - 1]}!`); } else toast(`${st.seats[ev.seat].name} finished ${PLACE[ev.place - 1]}`);
+      if (ev.seat === st.me) { fx.celebrate(); if (!st.match?.open) toast(`You finished ${PLACE[ev.place - 1]}!`); } else toast(`${st.seats[ev.seat].name} finished ${PLACE[ev.place - 1]}`);
       await sleep(900);
     } else if (ev.e === 'round') {
       await sleep(450);
@@ -180,8 +183,19 @@ export class TableScreen {
     this.el.dataset.phase = st.phase;
     this.el.classList.toggle('playing', !!match);
     this.ui.rulesb.hidden = !(st.host && (match || (st.last && !this.solo)));
+    // The table makes room for the open hands, so the seats glide to their new spots.
+    const open = match?.open || (match?.over && this.open.size ? match.leftover : null);
+    const spots = open && !this.watching && was?.match ? new Map($$('.seat', this.el).map((s) => [s.dataset.seat, [parseFloat(s.style.left), parseFloat(s.style.top)]])) : null;
+    this.watch(open);
     this.seats();
     this.place();
+    if (spots && !calm.matches) {
+      for (const s of $$('.seat', this.el)) {
+        const [x, y] = spots.get(s.dataset.seat) || [];
+        const [dx, dy] = [x - parseFloat(s.style.left), y - parseFloat(s.style.top)];
+        if (dx || dy) s.animate([{ translate: `${dx}px ${dy}px` }, { translate: '0px 0px' }], { duration: 450, easing: 'cubic-bezier(.2,.9,.3,1)' });
+      }
+    }
     if (match) {
       this.middle('');
       this.setHand(match.hand);
@@ -207,6 +221,83 @@ export class TableScreen {
     this.results();
     this.place();
     this.controls();
+  }
+
+  // ---------------------------------------------------------------- watching after you finish
+
+  // `hands` are the cards of everyone still playing, or null when you may not see them.
+  watch(hands) {
+    const { st } = this;
+    const m = st.match;
+    this.watching = !!hands;
+    this.el.classList.toggle('watching', this.watching);
+    this.ui.watch.hidden = !hands;
+    for (const [seat, h] of this.open) if (!hands?.[seat]?.length) { h.el.remove(); this.open.delete(seat); }
+    if (!hands) { this.ui.watch.innerHTML = ''; return; }
+    const place = m.places.indexOf(st.me);
+    const html = `<span class="face">${avatar(st.seats[st.me].avatar)}</span><div><b>You finished ${PLACE[place]}</b><small>${icon('eye')}Watching everyone's cards</small></div>`;
+    if (this.watchHtml !== html || !this.ui.watch.innerHTML) { this.watchHtml = html; this.ui.watch.innerHTML = html; }
+    let fresh = 0;
+    hands.forEach((hand, seat) => {
+      if (seat === st.me || !hand.length) return;
+      let h = this.open.get(seat);
+      if (!h) {
+        const box = el('<div class="peek" role="img"><i class="tray"></i></div>');
+        this.ui.peeks.append(box);
+        h = { el: box, tray: $('.tray', box), cards: new Map(), order: [] };
+        this.open.set(seat, h);
+        fresh++;
+      }
+      [h.order] = sortHand(hand, 'rank', m.low, st.rules);
+      for (const [c, d] of h.cards) if (!hand.includes(c)) { d.remove(); h.cards.delete(c); }
+      for (const c of h.order) {
+        if (!h.cards.has(c)) { const d = cardEl(c); h.cards.set(c, d); h.el.append(d); }
+        h.cards.get(c).classList.toggle('ice', c >> 2 === TWO && m.low);
+      }
+      h.el.classList.toggle('passed', m.passed[seat]);
+      h.el.setAttribute('aria-label', `${st.seats[seat].name} has ${h.order.map(cardLabel).join(', ')}`);
+    });
+    if (fresh) sfx('riffle', { gain: 0.8 });
+  }
+
+  // Each open hand lies next to its player, as large as the free space allows.
+  placeOpen() {
+    const { W, land } = view;
+    const { g } = this;
+    if (!this.watching) return;
+    const mid = g.pw * 1.98 + 26; // half of a five-card pile, plus some air
+    for (const [seat, h] of this.open) {
+      const s = this.seatEl(seat);
+      const spot = this.spot(seat);
+      const n = h.order.length;
+      const w = g.ow;
+      const top = parseFloat(s.style.top);
+      const [x0, x1] = spot === 'top' ? (land ? [W / 2 - Math.max(150, W * 0.19), W / 2 + Math.max(150, W * 0.19)] : [16, W - 16])
+        : spot === 'left' ? (land ? [18, W / 2 - mid] : [122, W - 18]) : land ? [W / 2 + mid, W - 18] : [18, W - 122];
+      const y = top + (land || spot === 'top' ? 100 : 4);
+      // Many cards at the side of a wide screen lie in two rows, so every number stays readable.
+      const row = land && spot !== 'top' && n > 8 ? Math.ceil(n / 2) : n;
+      const drop = row < n ? w * 0.7 : 0;
+      const step = n > 1 ? Math.min(w * 0.72, (x1 - x0 - w) / (row - 1)) : 0;
+      const width = step * (row - 1) + w;
+      const x = spot === 'top' ? (x0 + x1 - width) / 2 : spot === 'left' ? x0 : x1 - width;
+      Object.assign(h.tray.style, { left: `${x - 7}px`, top: `${y - 7}px`, width: `${width + 14}px`, height: `${w * 1.42 + drop + 14}px` });
+      h.order.forEach((c, i) => {
+        const d = h.cards.get(c);
+        const first = d.at === undefined;
+        const [cx, cy] = i < row ? [x + i * step, y] : [x + (i - row) * step, y + drop];
+        d.at = [cx, cy, w];
+        d.style.setProperty('--w', `${w}px`);
+        d.style.zIndex = i + 1;
+        if (first) d.style.transition = 'none';
+        this.setPos(d, cx, cy);
+        if (!first) return;
+        void d.offsetWidth;
+        d.style.transition = '';
+        const to = d.style.transform;
+        if (!calm.matches) d.animate([{ transform: `${to} translateY(-12px) scaleX(.05)`, opacity: 0 }, { transform: to, opacity: 1 }], { duration: 300, delay: 150 + i * 40, fill: 'backwards', easing: 'cubic-bezier(.2,.9,.3,1)' });
+      });
+    }
   }
 
   asMatch(m) { return { ...m, hands: { [m.me]: m.hand } }; }
@@ -235,7 +326,8 @@ export class TableScreen {
       }
       const place = m ? m.places.indexOf(i) : -1;
       const c = m?.counts[i];
-      const tag = place >= 0 ? `<span class="tag gold">${PLACE[place]}</span>` : '<span class="tag pz">PASS</span>';
+      const sees = place >= 0 && m.rules.reveal && !m.over && !this.solo && !s.ai && i !== st.me;
+      const tag = place >= 0 ? `<span class="tag gold"${sees ? ' title="Can see the remaining cards"' : ''}>${PLACE[place]}${sees ? icon('eye') : ''}</span>` : '<span class="tag pz">PASS</span>';
       const host = !m && i === st.hostSeat ? ' (host)' : '';
       const wait = !m && !s.ready ? '<span class="tag on">Deciding</span>' : !s.online && !s.ai ? '<span class="tag on">Offline</span>' : '';
       return `<div class="seat ${pos}${m?.passed[i] ? ' passed' : ''}${place >= 0 ? ' done' : ''}${s.online ? '' : ' away'}" data-seat="${i}">
@@ -334,6 +426,9 @@ export class TableScreen {
       g.x1 = W - 146;
       g.pw = Math.min(96, 60 + big * 0.14);
       g.pileY = 96 + (g.rowY - 242) * 0.45;
+      g.ow = 46 + Math.min(12, big * 0.06);
+      if (this.watching) g.pw = 60 + Math.min(10, big * 0.05); // leaves the width to the open hands
+      if (this.watching && this.st.n === 4) g.pileY = 104 + g.ow * 1.42 + 14 + big * 0.12; // below the top player's cards
       g.wood = [58, 40, 58, -90];
     } else {
       g.hw = Math.min(78, 60 + big * 0.06);
@@ -347,6 +442,17 @@ export class TableScreen {
       g.wood = [12, top, 12, H - bottom];
       g.pileY = top + 118 + Math.max(0, bottom - top - 118 - 40 - g.pw * 1.42 - 56) * 0.5;
     }
+    if (!land && this.watching) {
+      // Upright, the open hands get a lane each and the pile moves to the lower half.
+      const room = Math.max(0, H - 660);
+      const four = this.st.n === 4;
+      g.ow = Math.min(66, 48 + room * 0.05);
+      g.lane = Math.max(98, g.ow * 1.42 + 22);
+      g.wood = [12, 66, 12, 62];
+      g.sideY = four ? 42 + 100 + g.ow * 1.42 + 14 : 96 + room * 0.1;
+      g.pw = Math.min(100, 58 + big * 0.08);
+      g.pileY = g.sideY + g.lane * 2 + (four ? 0 : 34) + room * 0.24 - (four ? 4 : 0);
+    }
     this.g = g;
     const px = (e, o) => { for (const k in o) e.style[k] = typeof o[k] === 'number' ? `${o[k]}px` : o[k]; };
     px(u.wood, { left: g.wood[0], top: g.wood[1], right: g.wood[2], bottom: g.wood[3] });
@@ -354,13 +460,13 @@ export class TableScreen {
     for (const s of $$('.seat', this.el)) {
       const c = s.classList;
       if (c.contains('top')) px(s, { left: W / 2, top: land ? 4 : g.wood[1] - 24 });
-      else if (c.contains('left')) px(s, { left: land ? 64 : 58, top: sideY });
-      else if (c.contains('right')) px(s, { left: land ? W - 64 : W - 58, top: sideY });
+      else if (c.contains('left')) px(s, { left: land ? 64 : 58, top: g.sideY ?? sideY });
+      else if (c.contains('right')) px(s, { left: land ? W - 64 : W - 58, top: g.sideY ? g.sideY + g.lane : sideY });
       else px(s, { left: W / 2, top: land ? H - 78 : g.wood[1] + (H - g.wood[3] - g.wood[1]) - 40 });
     }
     const lab = g.pileY + g.pw * 1.42 + 12;
     px(u.label, { top: lab });
-    px(u.middle, { top: land ? (this.st.match ? g.pileY + 14 : 100 + big * 0.3) : (this.st.match ? g.pileY + 20 : g.wood[1] + 150), left: land ? 130 : 24, right: land ? 130 : 24 });
+    px(u.middle, { top: land ? (this.st.match ? g.pileY + 14 : 100 + big * 0.3) : (this.st.match ? g.pileY + 20 : g.wood[1] + 150), left: land ? (this.watching ? W / 2 - 128 : 130) : 24, right: land ? (this.watching ? W / 2 - 128 : 130) : 24 });
     px(u.combos, land ? { left: 140, right: 206, top: g.rowY } : { left: 0, right: 0, top: g.rowY });
     px(u.sort, land ? { right: 9, left: 'auto', top: g.rowY + 1 } : { left: 12, right: 'auto', top: g.rowY + 41 });
     px(u.reset, land ? { right: 172, left: 'auto', top: g.rowY + 1 } : { left: 186, right: 'auto', top: g.rowY + 41 });
@@ -373,6 +479,7 @@ export class TableScreen {
     px(u.play, land ? { right: 20, bottom: 14, width: 110 } : { right: 14, bottom: 14, width: W - 160 });
     px(u.low, land ? { left: 92, top: 9, right: 'auto', transform: 'none' } : { left: '50%', top: g.wood[1] + (H - g.wood[3] - g.wood[1]) - 56, transform: 'translateX(-50%)' });
     this.placeNudge();
+    this.placeOpen();
     this.placePile();
     this.placeHand(n);
     for (const [seat, b] of this.bubbles) this.placeBubble(seat, b);
@@ -436,6 +543,7 @@ export class TableScreen {
     this.middle('');
     this.pileKey = cards.join();
     const from = this.origin(seat);
+    const shown = this.open.get(seat);
     const low = this.st.match?.low;
     this.pile = cards.map((c, i) => {
       const mine = seat === this.st.me && this.cards.get(c);
@@ -443,14 +551,24 @@ export class TableScreen {
       d.classList.add('open');
       if (low && c >> 2 === TWO) d.classList.add('ice');
       d.style.setProperty('--w', `${this.g.pw}px`);
+      d.style.transition = 'none';
       if (!instant) {
-        d.style.transition = 'none';
+        const at = shown?.cards.get(c)?.at;
         if (mine) d.style.transform = mine.style.transform;
+        else if (at) { // straight from the open hand
+          const grow = (at[2] - this.g.pw) / 2;
+          d.style.transform = `translate(${at[0] + grow}px,${at[1] + grow * 1.42}px) scale(${at[2] / this.g.pw})`;
+        }
         else d.style.transform = `translate(${from[0]}px,${from[1]}px) scale(.45) rotate(${(i - 2) * 14 + 20}deg)`;
       }
       this.ui.pile.append(d);
       return d;
     });
+    if (shown) {
+      for (const c of cards) { shown.cards.get(c)?.remove(); shown.cards.delete(c); }
+      shown.order = shown.order.filter((c) => shown.cards.has(c));
+      if (shown.order.length) this.placeOpen(); else { shown.el.remove(); this.open.delete(seat); }
+    }
     if (seat === this.st.me) {
       this.order = this.order.filter((c) => {
         if (!cards.includes(c)) return true;
@@ -463,9 +581,10 @@ export class TableScreen {
       else this.placeHand();
       this.ui.picked.textContent = '';
     }
+    if (instant) this.placePile(); // already on the table: no flight
     void this.el.offsetWidth;
     this.pile.forEach((d, i) => { d.style.transition = ''; d.style.transitionDelay = instant ? '' : `${i * 28}ms`; });
-    this.placePile();
+    if (!instant) this.placePile();
   }
 
   sweep() {
@@ -742,6 +861,7 @@ export class TableScreen {
     if (!m || m.turn < 0) return;
     const s = this.seatEl(m.turn);
     s?.classList.add('turn');
+    this.open.get(m.turn)?.el.classList.add('turn');
     this.turnAt = performance.now();
     this.ends = st.left ? st.at + st.left : 0;
     this.warned = 99;
@@ -783,6 +903,11 @@ export class TableScreen {
     const s = m && this.seatEl(m.turn);
     if (!s || !s.style.left) return;
     const b = this.ui.nudge;
+    if (this.watching && !s.classList.contains('top')) { // clear of the open cards
+      b.style.left = `${parseFloat(s.style.left) + (view.land ? (s.classList.contains('left') ? 82 : -82) : 0)}px`;
+      b.style.top = `${parseFloat(s.style.top) + (view.land ? 10 : 56)}px`;
+      return;
+    }
     b.style.left = `${parseFloat(s.style.left) + (s.classList.contains('top') ? 78 : 0)}px`;
     b.style.top = `${parseFloat(s.style.top) + (s.classList.contains('top') ? 10 : 80)}px`;
   }
@@ -849,6 +974,8 @@ export class TableScreen {
     };
     const face = at($('.av', this.seatEl(seat) || document.createElement('i')));
     if (face) return face;
+    const mine = seat === this.st.me && at($('.face', this.ui.watch));
+    if (mine) return mine;
     const id = this.st.seats[seat]?.id;
     const place = this.shown ? this.st.last.places.findIndex((p) => p.id === id) : -1;
     const row = at($$('.res li .face', this.el)[place]);
@@ -874,7 +1001,7 @@ export class TableScreen {
       x = this.st.match ? f.x - 24 : f.x - w / 2;
       y = f.y + (this.st.match ? 6 : -4) - h;
     } else if (f) {
-      const side = f.x < W * 0.35 ? 'l' : f.x > W * 0.65 ? 'r' : 'c';
+      const side = f.x < W * 0.35 || (this.watching && f.x < W * 0.65) ? 'l' : f.x > W * 0.65 ? 'r' : 'c';
       b.classList.add(side);
       x = side === 'l' ? f.x + 36 : side === 'r' ? f.x - 36 - w : f.x - w / 2;
       y = f.y + (side === 'c' ? 78 : 2);
@@ -901,6 +1028,7 @@ export class TableScreen {
     this.ui.label.classList.remove('on');
     this.el.classList.add('playing');
     this.el.dataset.phase = 'playing';
+    this.watch(null);
     this.showLow(false);
     this.seats();
     this.middle('');

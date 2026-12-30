@@ -98,8 +98,8 @@ input[type=range]::-webkit-slider-runnable-track{height:8px;border-radius:5px;ba
 input[type=range]::-moz-range-track{height:6px;border-radius:5px;background:#071a17;border:1px solid #3d6d5e}
 input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:24px;height:24px;border-radius:50%;background:var(--amber);margin-top:-9px;box-shadow:0 2px 5px #0008}
 input[type=range]::-moz-range-thumb{width:24px;height:24px;border:0;border-radius:50%;background:var(--amber)}
-.tracks{display:flex;gap:7px;flex-wrap:wrap}
-.tracks .ghost{padding:8px 11px;font-size:13px}
+.tracks{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.tracks .ghost{padding:9px 6px;font-size:13px;white-space:nowrap}
 
 /* rule settings */
 .rules{display:grid;grid-template-columns:1fr 1fr;gap:9px}
@@ -184,6 +184,14 @@ label{font-weight:700;display:flex;flex-direction:column;gap:5px}
 .go .btn{min-width:260px;order:2;margin-bottom:6px}
 .rules .go{flex-direction:column;justify-content:center;gap:7px}
 .rules .go .btn{order:0;width:100%;margin:0;line-height:50px}
+/* six rules fill a wide screen, so the start button moves up next to the title */
+.land .setup:has(.go.up) .what{margin-right:236px}
+.land .go.up{position:absolute;right:20px;top:11px;width:220px}
+.land .go.up .btn{min-width:0;font-size:18px;line-height:38px}
+.land .go.up p{display:none}
+.rt.two{flex-wrap:nowrap}
+.rt.two h3{text-wrap:balance}
+.rt.two .seg{flex:none}
 .port .go{flex-direction:column;gap:9px}
 .port .go .btn{order:0;width:100%}
 
@@ -453,3 +461,20 @@ label{font-weight:700;display:flex;flex-direction:column;gap:5px}
 .flip.cold .crack{display:block;opacity:0;animation:fade .3s 1.550s reverse forwards}
 #stage{container-type:size}
 @media (prefers-reduced-motion:reduce){.rays{animation:none}.cnt.few,.plus,.pass.hint,.myturn .glow,.combos [data-t="10"],.combos [data-t="10"]::before,.combos [data-t="10"]::after{animation:none!important}}
+
+/* watching the others after you finish */
+.peek{position:absolute;inset:0;pointer-events:none;z-index:3;transition:filter .25s}
+.peek .card{left:0;top:0;transition:transform .35s cubic-bezier(.2,.9,.3,1.050)}
+.peek .tray{position:absolute;border-radius:13px;background:#0614118c;box-shadow:inset 0 0 0 1px #ffffff14;transition:left .35s cubic-bezier(.2,.9,.3,1),width .35s cubic-bezier(.2,.9,.3,1),height .35s cubic-bezier(.2,.9,.3,1),box-shadow .25s,background .25s}
+.peek.turn .tray{background:#f4b86038;box-shadow:inset 0 0 0 2px var(--amber),0 0 20px #f4b86066}
+.peek.passed:not(.turn){filter:brightness(.74) saturate(.85)}
+.watch{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);display:flex;align-items:center;gap:9px;background:#081614e8;border:1px solid #d99a3d99;border-radius:24px;padding:4px 17px 4px 5px;z-index:6;white-space:nowrap;animation:settle .4s}
+@keyframes settle{from{translate:0 16px;opacity:0}}
+.watch[hidden]{display:none}
+.watch .face{width:36px;height:36px}
+.watch b{display:block;font:400 16px/1.2 Shrik;color:var(--butter)}
+.watch small{display:flex;align-items:center;gap:5px;font:700 12px/15px Fig;color:#cfe3d6}
+.watch small svg{width:14px;color:var(--amber)}
+.watching .self{display:none}
+.land .watching .middle h1{font-size:25px;line-height:1.15}
+.tag.gold svg{width:12px;margin:0 0 -2px 4px}

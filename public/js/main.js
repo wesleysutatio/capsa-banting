@@ -240,7 +240,7 @@ function rules(solo, n) {
   const body = $('.body', s);
   const form = rulesForm(r, solo);
   body.append(form);
-  (solo ? body : form).append(el(`<div class="go"><button class="btn">${solo ? 'Deal the cards' : 'Open the table'}</button>${solo ? '' : '<p>Next: invite your friends to the empty seats</p>'}</div>`));
+  form.append(el(`<div class="go${solo ? '' : ' up'}"><button class="btn">${solo ? 'Deal the cards' : 'Open the table'}</button>${solo ? '' : '<p>Next: invite your friends to the empty seats</p>'}</div>`));
   $('.go .btn', s).onclick = (e) => {
     store.write(key, r);
     if (solo) playSolo({ n, rules: r });

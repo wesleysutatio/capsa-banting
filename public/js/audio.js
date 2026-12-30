@@ -3,7 +3,7 @@ import { store } from './store.js';
 
 const FX = ['tick', 'untick', 'button', 'snap', 'pass', 'riffle', 'deal', 'turn', 'warn', 'join', 'knock', 'pop', 'win',
   'finish', 'lose', 'shock1', 'shock2', 'bomb', 'royal', 'freeze', 'shatter', 'ice'];
-export const TRACKS = [['lounge', 'Lounge'], ['rain', 'Rainy Window'], ['midnight', 'Midnight Warung']];
+export const TRACKS = [['lounge', 'Lounge'], ['rain', 'Rainy Window'], ['midnight', 'Midnight Warung'], ['kopi', 'Morning Kopi']];
 
 export const prefs = { music: 0.55, fx: 0.8, track: 0, ...store.read('sound', {}) };
 let ctx;
