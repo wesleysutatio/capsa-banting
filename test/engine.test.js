@@ -35,10 +35,36 @@ test('singles, pairs and suits', () => {
 });
 
 test('straight order from the house rules', () => {
-  const order = ['QD KS AH 2D 3C', 'KD AS 2H 3D 4C', 'AD 2S 3H 4D 5C', '2D 3S 4H 5D 6C', '3D 4S 5H 6D 7C',
+  const order = ['AD 2S 3H 4D 5C', '2D 3S 4H 5D 6C', '3D 4S 5H 6D 7C',
     '4D 5S 6H 7D 8C', '10D JS QH KD AC', 'JD QS KH AD 2C'];
   for (let i = 1; i < order.length; i++) assert.ok(wins(order[i], order[i - 1]), order[i]);
   assert.ok(wins('3D 4D 5D 6D 7S', '3S 4S 5S 6S 7H'), 'suit of the last card breaks ties');
+});
+
+test('Q K A 2 3 and K A 2 3 4 are not straights', () => {
+  const cards = (s) => s.split(' ').map(E.parseCard);
+  assert.equal(E.classify(cards('QD KS AH 2D 3C')), null);
+  assert.equal(E.classify(cards('KD AS 2H 3D 4C')), null);
+  assert.equal(E.classify(cards('QD KD AD 2D 3D')).type, E.T.FLUSH);
+  assert.equal(E.classify(cards('KS AS 2S 3S 4S')).type, E.T.FLUSH);
+  // One card of every number, plus a few more: only the 11 real sequences are found.
+  const hand = [...Array(13).keys()].map((r) => r * 4 + (r % 4));
+  const found = E.fiveCombos(hand).filter((c) => c.type === E.T.STRAIGHT);
+  assert.equal(found.length, 11);
+  assert.equal(new Set(found.map((c) => c.rank)).size, 11);
+  assert.ok(!found.some((c) => c.rank === 0 || c.rank === 1), 'no straight ends on 3 or 4');
+});
+
+test('a saved match with a former straight on the table goes on with a new round', () => {
+  const m = M.newMatch({ n: 3, rules: E.DEFAULT_RULES });
+  m.table = { cards: 'QD KS AH 2D 3C'.split(' ').map(E.parseCard), type: E.T.STRAIGHT, by: 0 };
+  m.first = null;
+  m.turn = 1;
+  m.passed[2] = true;
+  M.repair(m);
+  assert.equal(m.table, null);
+  assert.deepEqual(m.passed, [false, false, false]);
+  assert.ok(M.legalPlays(m, 1).length);
 });
 
 test('combo order and flush by suit first', () => {
@@ -53,7 +79,7 @@ test('combo order and flush by suit first', () => {
 test('while 2 is lowest', () => {
   assert.ok(wins('3D', '2S', true));
   assert.ok(wins('3D 3C', '2H 2S', true));
-  assert.ok(wins('QD KS AH 2D 3C', 'JD QS KH AD 2C', true), 'JQKA2 is the lowest straight');
+  assert.ok(wins('AD 2S 3H 4D 5C', 'JD QS KH AD 2C', true), 'JQKA2 is the lowest straight');
   assert.ok(wins('10D JS QH KD AC', '9D 10S JH QD KC', true));
   assert.ok(wins('JD QD KD AD 2D', '10S JS QS KS AS', true), 'royal straight flush stays on top');
 });

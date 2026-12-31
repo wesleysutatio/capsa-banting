@@ -4,7 +4,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { cleanRules } from '../public/shared/engine.js';
 import { BOT_NAMES, LEVELS, chooseMove } from '../public/shared/bots.js';
 import {
-  DEAL_MS, eventMs, matchView, newMatch, pass, play, timeoutMove,
+  DEAL_MS, eventMs, matchView, newMatch, pass, play, repair, timeoutMove,
 } from '../public/shared/match.js';
 import { AVATARS, parse, secureRandom, send } from './util.js';
 
@@ -24,7 +24,10 @@ export class Room extends DurableObject {
     super(ctx, env);
     this.talk = new Map();
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
-    ctx.blockConcurrencyWhile(async () => { this.s = (await ctx.storage.get('s')) || null; });
+    ctx.blockConcurrencyWhile(async () => {
+      this.s = (await ctx.storage.get('s')) || null;
+      repair(this.s?.match);
+    });
   }
 
   get hub() { return this.env.HUB.get(this.env.HUB.idFromName('hub')); }

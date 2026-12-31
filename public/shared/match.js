@@ -26,6 +26,13 @@ export function newMatch({ n, rules, rng = Math.random, deck }) {
   };
 }
 
+// For matches that were saved before a rule changed: if the cards on the table are no longer
+// a combination, the player whose turn it is starts a new round.
+export function repair(m) {
+  if (m?.table && !classify(m.table.cards)) { m.table = null; m.passed.fill(false); }
+  return m;
+}
+
 export const isActive = (m, s) => m.hands[s].length > 0 && !m.places.includes(s);
 export const activeSeats = (m) => m.hands.map((_, i) => i).filter((s) => isActive(m, s));
 

@@ -14,7 +14,7 @@ This repository is public: never commit secrets.
 ## Rules that are easy to get wrong
 
 - 3 is lowest, 2 is highest. Suits: Diamond < Club < Heart < Spade.
-- Straights rank by the last card of the sequence: J-Q-K-A-2 highest, Q-K-A-2-3 lowest.
+- Straights rank by the last card of the sequence: J-Q-K-A-2 highest, A-2-3-4-5 lowest. Q-K-A-2-3 and K-A-2-3-4 are not straights.
 - Flushes and Straight Flushes compare suit first, then number.
 - Play Bomb ON: every Four of a Kind or higher flips the 2 between highest and lowest, wherever it is played.
   A bomb can only beat a Single 2, and only while 2 is highest.

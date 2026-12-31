@@ -3,7 +3,7 @@
 import { BOT_NAMES, chooseMove } from '../shared/bots.js';
 import { cleanRules } from '../shared/engine.js';
 import {
-  DEAL_MS, eventMs, matchView, newMatch, pass, play,
+  DEAL_MS, eventMs, matchView, newMatch, pass, play, repair,
 } from '../shared/match.js';
 import { AVATARS } from './art.js';
 import { store } from './store.js';
@@ -13,8 +13,10 @@ const pick = (a) => a.splice(Math.floor(Math.random() * a.length), 1)[0];
 export class LocalTable {
   constructor({ n, rules, me, saved }, message) {
     this.message = message;
-    if (saved) Object.assign(this, saved);
-    else {
+    if (saved) {
+      Object.assign(this, saved);
+      repair(this.match);
+    } else {
       const names = [...BOT_NAMES];
       const looks = AVATARS.filter((a) => a !== me.avatar);
       Object.assign(this, {

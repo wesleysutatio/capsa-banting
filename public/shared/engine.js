@@ -85,10 +85,9 @@ export function classify(cards) {
   }
   if (counts.size !== 5) return null;
 
-  // The rank order wraps around, so 23456, A2345, KA234 and QKA23 are straights too.
   // The last card of the sequence is what decides its strength.
   let last = -1;
-  for (let s = 0; s < 13; s++) {
+  for (const s of STARTS) {
     if (bits === STRAIGHT_BITS[s]) { last = (s + 4) % 13; break; }
   }
   if (last >= 0) {
@@ -103,6 +102,9 @@ export function classify(cards) {
   return null;
 }
 
+// Where a straight can begin: 3 up to J (J Q K A 2), then A (A 2 3 4 5) and 2 (2 3 4 5 6).
+// Q K A 2 3 and K A 2 3 4 do not count as straights.
+const STARTS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 11, 12];
 const STRAIGHT_BITS = Array.from({ length: 13 }, (_, s) => {
   let b = 0;
   for (let k = 0; k < 5; k++) b |= 1 << ((s + k) % 13);
@@ -157,7 +159,7 @@ export function fiveCombos(h) {
   const bySuit = [[], [], [], []];
   for (const c of h) { byRank[c >> 2].push(c); bySuit[c & 3].push(c); }
 
-  for (let s = 0; s < 13; s++) {
+  for (const s of STARTS) {
     const g = [0, 1, 2, 3, 4].map((k) => byRank[(s + k) % 13]);
     if (g.some((x) => !x.length)) continue;
     for (const a of g[0]) for (const b of g[1]) for (const c of g[2]) for (const d of g[3]) for (const e of g[4]) {
