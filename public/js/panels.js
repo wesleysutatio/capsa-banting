@@ -11,8 +11,9 @@ export const RULES = [
   { k: 'timer', name: 'Timer', only: 'multi', opts: [[10, '10s'], [15, '15s'], [20, '20s'], [0, 'OFF']], text: 'How long each player has to make a move.' },
   { k: 'counts', name: 'Display Opponent Cards', only: 'multi', opts: ONOFF, text: 'Shows how many cards each opponent still has.' },
   { k: 'reveal', name: 'Show Opponent Remaining Cards', opts: ONOFF, text: "Once you finish, watch the others' cards. For 3-4 players." },
-  { k: 'ai', name: 'AI Difficulty', only: 'solo', opts: [['easy', 'Easy'], ['medium', 'Medium'], ['hard', 'Hard'], ['insane', 'Insane']], text: 'How clever the bots are. They never see your cards, even on Insane.' },
+  { k: 'ai', name: 'Bot Difficulty', only: 'solo', opts: [['easy', 'Easy'], ['medium', 'Medium'], ['hard', 'Hard'], ['insane', 'Insane']], text: 'How clever the bots are. They never see your cards, even on Insane.' },
 ];
+export const LEVELS = RULES.find((r) => r.k === 'ai').opts;
 export const rulesFor = (solo) => RULES.filter((r) => !r.only || r.only === (solo ? 'solo' : 'multi'));
 const word = (r, v) => r.opts.find((o) => o[0] === v)?.[1] ?? '';
 export const ruleChanges = (a, b, solo) => rulesFor(solo).filter((r) => a[r.k] !== b[r.k]).map((r) => `${r.name} ${word(r, b[r.k])}`);

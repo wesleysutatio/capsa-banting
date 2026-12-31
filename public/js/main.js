@@ -5,14 +5,14 @@ import { AVATARS, LAMP, avatar, cardEl, icon, kawung } from './art.js';
 import { sfx } from './audio.js';
 import { LocalTable } from './local.js';
 import { Line } from './net.js';
-import { RULES, rulesForm, soundPanel } from './panels.js';
+import { LEVELS, RULES, rulesForm, soundPanel } from './panels.js';
 import { store } from './store.js';
 import { TableScreen } from './table.js';
 import {
   $, $$, ask, el, esc, layout, modal, onResize, share, show, toast,
 } from './ui.js';
 
-const app = { me: store.me, social: null, table: null, screen: '', joining: null, befriending: null, online: false };
+const app = { me: store.me, social: null, table: null, screen: '', joining: null, befriending: null, online: false, knocked: new Set() };
 const link = new URLSearchParams(location.search);
 if (link.get('join')) app.joining = link.get('join').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
 if (link.get('friend')) app.befriending = link.get('friend').replace(/\D/g, '');
@@ -164,7 +164,7 @@ function home() {
       <button class="ico sound" aria-label="Sound">${icon('sound')}</button></header>
     <section><h1 class="logo">Capsa<br>Banting</h1>
       <div class="cta"><button class="btn solo">Singleplayer</button><button class="btn red multi">Multiplayer</button></div>
-      <div class="extra">${saved ? '<button class="ghost resume">Continue your match</button>' : ''}<button class="ghost back" hidden>Return to your table</button></div>
+      <div class="extra">${saved ? '<button class="ghost resume">Continue your match</button>' : ''}<button class="ghost back" hidden>Return to your table</button><button class="ghost soon" hidden></button></div>
       <nav><button class="text friends">Friends <em></em></button><button class="text hist">History</button><button class="text help">How to play</button></nav></section></main>`));
   [28, 32, 36, 40, 44].forEach((c, i) => { const d = cardEl(c + 3); d.classList.add('open'); d.style.setProperty('--i', i - 2); $('.fan', s).append(d); });
   $('.sound', s).onclick = soundPanel;
@@ -176,6 +176,7 @@ function home() {
   $('.help', s).onclick = help;
   if (saved) $('.resume', s).onclick = () => playSolo({ saved });
   $('.back', s).onclick = () => join(app.social.room);
+  $('.soon', s).onclick = () => friends();
   homeStatus();
 }
 
@@ -188,6 +189,9 @@ function homeStatus() {
   f.textContent = !app.online ? 'offline' : ask1 ? `${ask1} new` : on ? `${on} online` : '';
   f.className = ask1 && app.online ? 'new' : app.online ? 'on' : '';
   $('.home .back').hidden = !(app.online && social?.room);
+  const soon = $('.home .soon');
+  soon.hidden = !(app.online && social?.next);
+  if (social?.next) soon.innerHTML = `<b>You join ${esc(social.next.name)} next round</b>`;
 }
 
 function profile() {
@@ -240,7 +244,7 @@ function rules(solo, n) {
   const body = $('.body', s);
   const form = rulesForm(r, solo);
   body.append(form);
-  form.append(el(`<div class="go${solo ? '' : ' up'}"><button class="btn">${solo ? 'Deal the cards' : 'Open the table'}</button>${solo ? '' : '<p>Next: invite your friends to the empty seats</p>'}</div>`));
+  form.append(el(`<div class="go${solo ? '' : ' up'}"><button class="btn">${solo ? 'Deal the cards' : 'Open the table'}</button>${solo ? '' : '<p>Next: invite friends or add bots</p>'}</div>`));
   $('.go .btn', s).onclick = (e) => {
     store.write(key, r);
     if (solo) playSolo({ n, rules: r });
@@ -254,6 +258,7 @@ function sit(solo) {
     solo,
     exit: () => { table.destroy(); if (app.table === table) home(); },
     addFriend: () => friends(true),
+    changed: () => { if (app.table === table) app.friendsPanel?.(); },
     uninvite: (id) => hub.send({ t: 'uninvite', id }),
     shareLink: (code) => share("Join my Capsa Banting table!", `${location.origin}/?join=${code}`),
   });
@@ -286,17 +291,31 @@ function join(code) {
 const doors = new Map();
 function joinRequests() {
   const asks = (app.online && app.table && !app.table.solo && app.social?.asks) || [];
-  for (const [id, box] of doors) if (!asks.some((u) => u.id === id)) { doors.delete(id); box.close(); }
+  // The question changes when a match starts or ends in the meantime: an empty seat, or a bot that has to go.
+  for (const [id, d] of doors) if (!asks.some((u) => u.id === id && u.seat === d.seat)) { doors.delete(id); d.box.close(); }
   for (const u of asks) {
     if (doors.has(u.id)) continue;
-    sfx('join');
-    const box = modal(`<span class="face big">${avatar(u.avatar)}</span><h2>${esc(u.name)} wants to join</h2><p>Give them an empty seat at your table?</p><div class="row"><button class="ghost no">Not now</button><button class="btn yes">Let them in</button></div>`,
-      { cls: 'small', sticky: true });
-    doors.set(u.id, box);
-    const answer = (t) => () => { hub.send({ t, id: u.id }); box.close(); };
+    const next = u.seat === 'next';
+    if (next && doors.size) break; // one at a time while you are playing
+    const [face, name] = [avatar(u.avatar), esc(u.name)];
+    let box;
+    if (next) { // a slim card at the top, so the match goes on underneath
+      box = { el: el(`<div class="knock panel" role="dialog"><span class="face">${face}</span><div><b>${name} wants to join next round</b><small>Kick a bot to make room?</small></div><span class="row"><button class="ghost no">No</button><button class="btn yes">Kick a bot</button></span></div>`) };
+      box.close = () => { box.el.classList.add('bye'); setTimeout(() => box.el.remove(), 180); };
+      $('#layer').append(box.el);
+    } else {
+      const bot = u.seat === 'bot';
+      box = modal(`<span class="face big">${face}</span><h2>${name} wants to join</h2><p>${bot ? 'The table is full. Kick a bot to make room for them?' : 'Give them an empty seat at your table?'}</p><div class="row"><button class="ghost no">${bot ? 'Keep the bots' : 'Not now'}</button><button class="btn yes">${bot ? 'Kick a bot' : 'Let them in'}</button></div>`,
+        { cls: 'small', sticky: true });
+    }
+    if (!app.knocked.has(u.id)) sfx('join');
+    app.knocked.add(u.id);
+    doors.set(u.id, { box, seat: u.seat });
+    const answer = (t) => () => { hub.send({ t, id: u.id }); app.knocked.delete(u.id); box.close(); };
     $('.no', box.el).onclick = answer('refuse');
     $('.yes', box.el).onclick = answer('invite');
   }
+  for (const id of app.knocked) if (!asks.some((u) => u.id === id)) app.knocked.delete(id);
 }
 
 function invited(m) {
@@ -341,10 +360,14 @@ function uninvited(room) {
 
 function friends(inviting = false) {
   if (!app.online) { toast("You're offline. Friends will be back when you reconnect.", { kind: 'bad' }); return; }
-  const m = modal(`<h2>${inviting ? 'Add a friend' : 'Friends'}</h2>
+  let level = store.read('bot', 'medium');
+  const m = modal(`<h2>${inviting ? 'Invite a friend' : 'Friends'}</h2>
+    ${inviting ? `<section class="addbot" hidden><h3>Or play with bots</h3><p>Friends can still ask to join later and take a bot's seat.</p>
+      <div class="seg" role="group" aria-label="Bot Difficulty">${LEVELS.map(([v, t]) => `<button data-lv="${v}" data-quiet aria-pressed="${v === level}">${t}</button>`).join('')}</div>
+      <button class="btn" data-bot>Add Bot</button><small></small></section>` : ''}
     <div class="flist"></div>
     <form class="line"><input placeholder="Name or #ID" aria-label="Friend's name or ID" autocomplete="off" spellcheck="false" maxlength="20" enterkeyhint="send"><button class="btn">Add</button></form>
-    <button class="ghost wide link">${inviting ? 'Share invite link' : 'Share my friend link'}</button>`, { cls: 'mid', onClose: () => { app.friendsPanel = null; clearInterval(fresh); } });
+    <button class="ghost wide link">${inviting ? 'Share invite link' : 'Share my friend link'}</button>`, { cls: `mid${inviting ? ' inviting' : ''}`, onClose: () => { app.friendsPanel = null; clearInterval(fresh); } });
   const fresh = setInterval(() => { if (!m.el.isConnected) clearInterval(fresh); else if (app.online) hub.send({ t: 'social' }); }, 30000);
   hub.send({ t: 'social' }); // so "last played" is up to date
   const asked = new Set(); // invited or taken back just now, before the table confirms it
@@ -352,17 +375,25 @@ function friends(inviting = false) {
   const row = (u, side, sub, last = '') => `<div class="friend${u.online ? '' : ' away'}"><span class="face">${avatar(u.avatar)}</span><div><b>${esc(u.name)}</b><small class="${u.online ? 'on' : ''}">${sub || (u.playing ? 'At a table' : u.online ? 'Online' : 'Offline')}</small>${last}</div>${side}</div>`;
   const lastPlayed = (u) => `<small>${u.played == null ? 'Last played: no record yet' : `Last played ${agoText(u.played + Date.now() - app.socialAt)}`}</small>`;
   const draw = () => {
-    const { friends: fs, requests, sent, asked: knocked = [] } = app.social;
-    const seated = new Set((app.table?.st?.seats || []).filter(Boolean).map((s) => s.id));
-    const guests = app.table?.st?.invited || [];
+    const { friends: fs, requests, sent, asked: knocked = [], next } = app.social;
+    const st = app.table?.st;
+    if (inviting) {
+      const free = st ? st.seats.filter((s) => !s).length : 0;
+      if (!free || st.phase !== 'lobby') { m.close(); return; } // every seat is taken
+      $('.addbot', m.el).hidden = !st.host;
+      $('.addbot small', m.el).textContent = `${free} empty seat${free > 1 ? 's' : ''} left`;
+    }
+    const seated = new Set((st?.seats || []).filter(Boolean).map((s) => s.id));
+    const guests = st?.invited || [];
     const waiting = new Set([...asked, ...guests.map((u) => u.id)].filter((id) => !dropped.has(id)));
-    const mayCancel = (id) => app.table?.st?.host || asked.has(id) || guests.some((g) => g.id === id && g.by === app.me.id);
+    const mayCancel = (id) => st?.host || asked.has(id) || guests.some((g) => g.id === id && g.by === app.me.id);
     $('.flist', m.el).innerHTML = [
       ...requests.map((u) => row(u, `<button class="ghost" data-no="${u.id}">Decline</button><button class="btn" data-ok="${u.id}">Accept</button>`, 'Wants to be your friend')),
-      ...fs.map((u) => row(u, !inviting ? (knocked.includes(u.id) ? `<em>Requested</em><button class="text" data-unask="${u.id}">Cancel</button>`
-        : u.free ? `<button class="btn" data-ask="${u.id}">Request Join</button>` : `<button class="text" data-rm="${u.id}">Remove</button>`)
+      ...fs.map((u) => row(u, !inviting ? (next?.id === u.id ? '<button class="ghost" data-unwait>Cancel</button>'
+        : knocked.includes(u.id) ? `<em>Requested</em><button class="text" data-unask="${u.id}">Cancel</button>`
+        : u.free || u.bots ? `<button class="btn" data-ask="${u.id}">Request Join</button>` : `<button class="text" data-rm="${u.id}">Remove</button>`)
         : seated.has(u.id) ? '<em>Seated</em>' : waiting.has(u.id) ? `<em>Waiting</em>${mayCancel(u.id) ? `<button class="text" data-uninv="${u.id}">Cancel</button>` : ''}` : `<button class="btn" data-inv="${u.id}">Invite</button>`,
-      !inviting && u.free ? `At a table, ${u.free} seat${u.free > 1 ? 's' : ''} open` : '', lastPlayed(u))),
+      inviting ? '' : next?.id === u.id ? 'You join next round' : u.free ? `At a table, ${u.free} seat${u.free > 1 ? 's' : ''} open` : u.bots ? `At a table with ${u.bots} bot${u.bots > 1 ? 's' : ''}` : '', lastPlayed(u))),
       ...sent.map((u) => row(u, `<button class="text" data-no="${u.id}">Cancel</button>`, 'Request sent')),
     ].join('') || `<p class="none">${inviting ? 'No friends here yet. Share the invite link below: whoever opens it becomes your friend and gets a seat.' : 'No friends here yet. Add one by name or ID, or share your link.'}</p>`;
   };
@@ -376,6 +407,14 @@ function friends(inviting = false) {
     if (d.uninv) { asked.delete(+d.uninv); dropped.add(+d.uninv); hub.send({ t: 'uninvite', id: +d.uninv }); draw(); }
     if (d.inv) { asked.add(+d.inv); dropped.delete(+d.inv); hub.send({ t: 'invite', id: +d.inv }); draw(); }
     if (d.ask) hub.send({ t: 'ask', id: +d.ask });
+    if ('unwait' in d) hub.send({ t: 'unwait' });
+    if (d.lv) {
+      level = d.lv;
+      store.write('bot', level);
+      sfx('tick');
+      $$('[data-lv]', m.el).forEach((x) => x.setAttribute('aria-pressed', x.dataset.lv === level));
+    }
+    if ('bot' in d) app.table?.ctrl.send({ t: 'bot', level });
     if (d.unask) hub.send({ t: 'unask', id: +d.unask });
     if (d.rm) {
       const u = app.social.friends.find((x) => x.id === +d.rm);

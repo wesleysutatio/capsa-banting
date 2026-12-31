@@ -137,7 +137,8 @@ label{font-weight:700;display:flex;flex-direction:column;gap:5px}
 .home nav em{font-size:12.500px;margin-left:3px;color:#93a09a}
 .home nav em.on{color:#8fdc9b}
 .home nav em.new{background:#e2604b;color:#fff;border-radius:8px;padding:1px 7px}
-.extra{display:flex;gap:8px;width:264px}
+.extra{display:flex;flex-wrap:wrap;gap:8px;width:264px}
+.land .home section:has(.extra button:not([hidden])) .logo{font-size:52px;margin-bottom:0}
 .extra:not(:has(button:not([hidden]))){display:none}
 .extra .ghost{flex:1;border-color:var(--amber);color:var(--butter);padding:8px 6px;font-size:13.500px}
 .scene{position:absolute;right:0;top:0;bottom:0;width:52%}
@@ -209,6 +210,34 @@ label{font-weight:700;display:flex;flex-direction:column;gap:5px}
 .friend .ghost{padding:5px 10px;font-size:13px}
 .friend em{color:var(--amber);font-weight:700;font-size:13px}
 .none{color:var(--mist);padding:8px 0}
+.addbot{display:flex;flex-direction:column;gap:9px;background:#071a17;border-radius:14px;padding:12px 13px}
+.addbot[hidden]{display:none}
+.addbot h3{color:var(--butter)}
+.addbot p{font-size:13px;line-height:1.35;color:var(--mist)}
+.addbot small{text-align:center;color:#9fb5aa;font-size:12.500px;margin-top:2px}
+.addbot .seg{display:grid;grid-template-columns:repeat(4,1fr);background:#030f0d}
+.addbot .seg button{padding:6px 2px}
+.addbot .btn{line-height:38px;font-size:16px}
+.land .inviting:has(.addbot:not([hidden])){width:min(700px,calc(100% - 24px));display:grid;grid-template-columns:minmax(0,1fr) 232px;grid-template-rows:auto auto auto 1fr;column-gap:18px;align-items:start}
+.land .inviting .addbot{grid-area:2/2/5/3}
+.land .addbot .seg{grid-template-columns:1fr 1fr;gap:2px}
+.land .inviting h2{grid-column:1/3}
+.port .inviting .addbot{order:1}
+.port .inviting .flist{max-height:230px}
+/* somebody asks to join while you are playing */
+.knock{position:absolute;left:50%;top:8px;translate:-50% 0;display:flex;align-items:center;gap:11px;padding:8px 12px 8px 9px;width:max-content;max-width:calc(100% - 16px);box-shadow:0 0 0 2px var(--amber),0 8px 30px #000b;animation:drop .25s}
+.knock.bye{opacity:0;transition:opacity .18s}
+.knock .face{width:42px;height:42px}
+.knock div{min-width:0;line-height:1.25}
+.knock b{display:block;font-size:15px}
+.knock small{color:var(--mist);font-size:13px}
+.knock .row{flex:none;gap:8px}
+.knock .btn{font-size:14px;line-height:34px;padding:0 13px;border-radius:10px;margin-bottom:3px;box-shadow:0 3px 0 #9c621a}
+.knock .ghost{padding:7px 14px}
+.port .knock{flex-wrap:wrap;width:calc(100% - 16px)}
+.port .knock div{flex:1}
+.port .knock .row{width:100%}
+.port .knock .row button{flex:1}
 .ghost.wide{width:100%;border-color:var(--amber);color:var(--butter)}
 .secret{background:#071a17;border-radius:12px;padding:11px 13px;display:flex;flex-direction:column;gap:8px;align-items:flex-start;font-size:13px}
 .codeword{font:700 21px/1.3 Zilla;letter-spacing:.06em;color:var(--butter);-webkit-user-select:text;user-select:text}

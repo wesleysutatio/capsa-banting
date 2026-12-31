@@ -236,6 +236,83 @@ const tests = {
     [a, b, c].forEach((p) => { p.close(); p.room?.close(); });
   },
 
+  async bots() {
+    const [a, b, c, d] = await Promise.all(['Na', 'Oa', 'Pa', 'Qa'].map((n) => player(n + ' ' + uniq)));
+    const social = (p, ok) => (p.social && ok(p.social) ? p.social : p.next((m) => m.t === 'social' && ok(m)));
+    const state = (p, ok, ms) => (ok(p.room.state) ? p.room.state : p.room.next((m) => m.t === 'state' && ok(m), ms));
+    for (const p of [b, c, d]) {
+      await p.send({ t: 'add', who: a.me.name });
+      await social(a, (m) => m.requests.some((u) => u.id === p.me.id));
+      await a.send({ t: 'accept', id: p.me.id });
+      await social(p, (m) => m.friends.length === 1);
+    }
+    const { code } = await a.ask({ t: 'create', n: 3, rules: { timer: 0 } }, type('room'));
+    await sit(a, code);
+    await a.room.send({ t: 'bot', level: 'genius' }); // no such level
+    await a.room.send({ t: 'bot', level: 'insane' });
+    await state(a, (m) => m.seats.filter(Boolean).length === 2);
+    await a.room.send({ t: 'kick', seat: 1 });
+    await state(a, (m) => !m.seats[1]);
+    await a.room.send({ t: 'bot', level: 'insane' });
+    await a.room.send({ t: 'bot', level: 'easy' });
+    const st = await state(a, (m) => m.phase === 'playing');
+    assert.deepEqual(st.seats.map((x) => x.bot), [null, 'insane', 'easy']);
+    assert.ok(st.seats.every((x) => x.online && !x.ai));
+    assert.equal(new Set(st.seats.map((x) => x.name)).size, 3);
+    step('bots: the host adds and removes them, and the match starts by itself');
+
+    await social(b, (m) => m.friends[0].bots === 2 && !m.friends[0].free);
+    await b.send({ t: 'ask', id: a.me.id });
+    assert.equal((await social(a, (m) => m.asks.length)).asks[0].seat, 'next');
+    const yes = b.next((m) => m.t === 'note' && /said yes/.test(m.text));
+    await a.send({ t: 'invite', id: b.me.id });
+    await yes;
+    assert.equal((await social(b, (m) => m.next)).next.id, a.me.id);
+    assert.equal(a.room.state.phase, 'playing');
+    assert.match((await b.ask({ t: 'ask', id: a.me.id }, type('error'))).text, /already have a seat/);
+    await sit(c, code); // by link
+    assert.match(c.room.log.at(-1).text, /seat in the next one/);
+    await social(c, (m) => m.next);
+    await social(d, (m) => !m.friends[0].bots);
+    assert.match((await d.ask({ t: 'ask', id: a.me.id }, type('error'))).text, /no empty seat/);
+    await c.send({ t: 'unwait' });
+    await social(c, (m) => !m.next);
+    await social(d, (m) => m.friends[0].bots === 1);
+    await d.send({ t: 'ask', id: a.me.id });
+    await social(a, (m) => m.asks.length);
+    await a.send({ t: 'invite', id: d.me.id });
+    await social(d, (m) => m.next);
+    d.close(); // offline when the match ends, so this bot stays
+    step('bots: friends can claim their seats for the next round, change their mind, and no more than there are bots');
+
+    const call = b.next(type('invite'), 60000);
+    auto(a.room);
+    const inv = await call;
+    a.room.onmsg = null;
+    assert.equal(inv.asked, true);
+    assert.equal(inv.room, code);
+    await sit(b, code);
+    const after = await state(a, (m) => m.seats.every(Boolean));
+    assert.deepEqual(after.seats.map((x) => x.bot), [null, 'insane', null]);
+    assert.equal(after.phase, 'lobby');
+    assert.ok(a.room.log.some((m) => m.t === 'note' && /not online/.test(m.text)));
+    await social(b, (m) => !m.next && m.room === code);
+    step('bots: after the match one bot leaves and the new player sits down');
+
+    await c.send({ t: 'ask', id: a.me.id }); // between two matches
+    assert.equal((await social(a, (m) => m.asks.length)).asks[0].seat, 'bot');
+    const now = c.next(type('invite'));
+    await a.send({ t: 'invite', id: c.me.id });
+    await now;
+    await sit(c, code);
+    await a.room.send({ t: 'again' });
+    const all = await state(a, (m) => m.phase === 'playing');
+    assert.ok(all.seats.every((x) => !x.bot));
+    assert.equal(new Set([a, b, c].flatMap((p) => p.room.state.match?.hand || [])).size, 39);
+    step('bots: between matches a bot makes room at once, and the next match is only people');
+    [a, b, c].forEach((p) => { p.close(); p.room.close(); });
+  },
+
   async timerRunsOut() {
     const [a, b] = await Promise.all(['Gu', 'Hu'].map((n) => player(n + ' ' + uniq)));
     const { code } = await a.ask({ t: 'create', n: 2, rules: { timer: 10 } }, type('room'));

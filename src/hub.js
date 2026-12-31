@@ -20,6 +20,8 @@ export class Hub extends DurableObject {
       CREATE TABLE IF NOT EXISTS invites(dst INTEGER, room TEXT, src INTEGER, at INTEGER, PRIMARY KEY(dst, room)) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS tables(code TEXT PRIMARY KEY, free INTEGER NOT NULL) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS asks(src INTEGER, dst INTEGER, room TEXT, at INTEGER, PRIMARY KEY(src, dst)) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS bots(code TEXT PRIMARY KEY, n INTEGER NOT NULL, playing INTEGER NOT NULL) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS waits(id INTEGER PRIMARY KEY, room TEXT NOT NULL, src INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS plays(id INTEGER PRIMARY KEY, at INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS req_dst ON requests(dst);
     `);
@@ -40,6 +42,9 @@ export class Hub extends DurableObject {
   friendIds(id) { return this.sql.exec('SELECT b FROM friends WHERE a = ?', id).toArray().map((r) => r.b); }
   // Empty seats at a table that can still be joined.
   free(room) { return (room && this.one('SELECT free FROM tables WHERE code = ?', room)?.free) || 0; }
+  // Seats held by bots, which make room for a friend. `playing`: only after the current match.
+  bots(room) { return (room && this.one('SELECT n, playing FROM bots WHERE code = ?', room)) || { n: 0, playing: 0 }; }
+  room(code) { return this.env.ROOM.get(this.env.ROOM.idFromName(code)); }
   isFriend(a, b) { return !!this.one('SELECT 1 AS x FROM friends WHERE a = ? AND b = ?', a, b); }
   sockets(uid) {
     return this.ctx.getWebSockets().filter((w) => w.deserializeAttachment()?.uid === uid && w.readyState === 1);
@@ -67,10 +72,14 @@ export class Hub extends DurableObject {
     const pal = (id) => {
       const { room } = this.user(id);
       const at = this.one('SELECT at FROM plays WHERE id = ?', id)?.at;
-      return { ...row(id), free: on.has(id) && room !== mine ? this.free(room) : 0, played: at ? Math.max(0, now - at) : null };
+      const open = on.has(id) && room !== mine;
+      return { ...row(id), free: open ? this.free(room) : 0, bots: open ? this.bots(room).n : 0, played: at ? Math.max(0, now - at) : null };
     };
     this.sql.exec('DELETE FROM invites WHERE at < ?', now - INVITE_MS);
     this.sql.exec('DELETE FROM asks WHERE at < ?', now - INVITE_MS);
+    // What saying yes to a join request means right now: an empty seat, a bot leaving, or a bot leaving after the match.
+    const seat = this.free(mine) ? 'free' : this.bots(mine).playing ? 'next' : 'bot';
+    const wait = this.one('SELECT src FROM waits WHERE id = ?', uid);
     return {
       t: 'social',
       friends: this.friendIds(uid).map(pal)
@@ -79,7 +88,8 @@ export class Hub extends DurableObject {
       sent: this.sql.exec('SELECT dst FROM requests WHERE src = ?', uid).toArray().map((r) => row(r.dst)),
       invites: this.sql.exec('SELECT room, src FROM invites WHERE dst = ? ORDER BY at DESC', uid).toArray()
         .map((r) => ({ room: r.room, from: row(r.src) })),
-      asks: this.sql.exec('SELECT src FROM asks WHERE dst = ? AND room = ? ORDER BY at', uid, mine).toArray().map((r) => row(r.src)),
+      asks: this.sql.exec('SELECT src FROM asks WHERE dst = ? AND room = ? ORDER BY at', uid, mine).toArray().map((r) => ({ ...row(r.src), seat })),
+      next: wait && { id: wait.src, name: this.user(wait.src).name }, // whose table has a seat for you after this match
       asked: this.sql.exec('SELECT dst FROM asks WHERE src = ?', uid).toArray().map((r) => r.dst),
       room: mine,
     };
@@ -120,6 +130,7 @@ export class Hub extends DurableObject {
         }
         case 'ask': return this.ask(uid, m.id | 0, fail);
         case 'unask': return this.dropAsks('src = ? AND dst = ?', uid, m.id | 0);
+        case 'unwait': return await this.unwait(uid);
         case 'refuse': return this.refuse(uid, m.id | 0);
         case 'create': return await this.createRoom(uid, m, ws, fail);
         case 'invite': return await this.invite(uid, m.id | 0, fail);
@@ -222,7 +233,7 @@ export class Hub extends DurableObject {
     const n = [2, 3, 4].includes(m.n) ? m.n : 0;
     if (!n) return fail('Choose 2, 3 or 4 players.');
     const code = randomCode(8);
-    await this.env.ROOM.get(this.env.ROOM.idFromName(code)).create(code, uid, n, cleanRules(m.rules));
+    await this.room(code).create(code, uid, n, cleanRules(m.rules));
     return send(ws, { t: 'room', code });
   }
 
@@ -231,11 +242,16 @@ export class Hub extends DurableObject {
     if (!me.room) return fail('Open a table first.');
     if (!this.isFriend(uid, friend)) return fail('You can only invite your friends.');
     const u = this.user(friend);
-    const ok = await this.env.ROOM.get(this.env.ROOM.idFromName(me.room)).invited(uid, { id: u.id, name: u.name, avatar: u.avatar });
-    if (!ok) return fail('This table has no empty seat.');
-    this.sql.exec('INSERT OR REPLACE INTO invites(dst, room, src, at) VALUES (?, ?, ?, ?)', friend, me.room, uid, Date.now());
     // Saying yes to a join request is an invitation that the other side has already accepted.
     const asked = !!this.one('SELECT 1 AS x FROM asks WHERE src = ? AND dst = ? AND room = ?', friend, uid, me.room);
+    const ok = await this.room(me.room).invited(uid, { id: u.id, name: u.name, avatar: u.avatar }, asked);
+    if (!ok) return fail('This table has no empty seat.');
+    if (ok === 'next') {
+      await this.waits(friend, me.room, uid);
+      this.push(friend, { t: 'note', text: `${me.name} said yes! You join when this round is over.`, ping: true });
+      return undefined;
+    }
+    this.sql.exec('INSERT OR REPLACE INTO invites(dst, room, src, at) VALUES (?, ?, ?, ?)', friend, me.room, uid, Date.now());
     this.push(friend, { t: 'invite', room: me.room, asked, from: { id: me.id, name: me.name, avatar: me.avatar } });
     this.dropAsks('src = ?', friend);
     return this.refresh(friend, uid);
@@ -244,7 +260,7 @@ export class Hub extends DurableObject {
   async uninvite(uid, friend) {
     const { room } = this.user(uid);
     if (!room) return;
-    if (await this.env.ROOM.get(this.env.ROOM.idFromName(room)).uninvited(uid, friend)) {
+    if (await this.room(room).uninvited(uid, friend)) {
       this.sql.exec('DELETE FROM invites WHERE dst = ? AND room = ?', friend, room);
       this.push(friend, { t: 'uninvited', room });
     }
@@ -258,7 +274,8 @@ export class Hub extends DurableObject {
     const me = this.user(uid);
     const u = this.user(friend);
     if (u.room && u.room === me.room) return fail('You are already at that table.');
-    if (!this.free(u.room) || !this.online().has(friend)) return fail(`${u.name}'s table has no empty seat right now.`);
+    if (u.room && this.one('SELECT 1 AS x FROM waits WHERE id = ? AND room = ?', uid, u.room)) return fail('You already have a seat in the next round.');
+    if (!(this.free(u.room) || this.bots(u.room).n) || !this.online().has(friend)) return fail(`${u.name}'s table has no empty seat right now.`);
     const now = Date.now();
     this.asked ||= new Map();
     const key = `${uid}:${friend}`;
@@ -282,18 +299,57 @@ export class Hub extends DurableObject {
     this.refresh(...gone.flatMap((r) => [r.src, r.dst]));
   }
 
-  // A Room reports how many seats can still be taken.
-  tableFree(code, free) {
+  // ---- waiting for the next round, when a bot leaves its seat to you
+
+  async waits(uid, room, src) {
+    const old = this.one('SELECT room FROM waits WHERE id = ?', uid)?.room;
+    this.sql.exec('INSERT OR REPLACE INTO waits(id, room, src) VALUES (?, ?, ?)', uid, room, src);
+    this.sql.exec('DELETE FROM invites WHERE dst = ? AND room = ?', uid, room);
+    this.dropAsks('src = ?', uid);
+    this.refresh(uid);
+    if (old && old !== room) await this.room(old).unreserve(uid);
+  }
+
+  async unwait(uid) {
+    const w = this.one('SELECT room FROM waits WHERE id = ?', uid);
+    if (!w) return;
+    this.sql.exec('DELETE FROM waits WHERE id = ?', uid);
+    this.refresh(uid);
+    await this.room(w.room).unreserve(uid);
+  }
+
+  // The match is over: which of the waiting players can come right now?
+  reachable(uids, room) {
+    const on = this.online();
+    const waiting = uids.filter((id) => this.one('SELECT 1 AS x FROM waits WHERE id = ? AND room = ?', id, room));
+    for (const id of waiting) this.sql.exec('DELETE FROM waits WHERE id = ?', id);
+    this.refresh(...waiting);
+    return waiting.filter((id) => on.has(id));
+  }
+
+  // Their seats are empty now, so bring them in. `list` holds [player, who let them in].
+  callIn(list, room) {
+    for (const [uid, src] of list) {
+      const { room: at, ...from } = this.user(src);
+      this.sql.exec('INSERT OR REPLACE INTO invites(dst, room, src, at) VALUES (?, ?, ?, ?)', uid, room, src, Date.now());
+      this.push(uid, { t: 'invite', room, asked: true, from });
+      this.refresh(uid);
+    }
+  }
+
+  // A Room reports how many seats can still be taken, and how many bots could make room.
+  tableFree(code, free, bots, playing) {
     this.sql.exec('INSERT OR REPLACE INTO tables(code, free) VALUES (?, ?)', code, free);
-    if (!free) this.dropAsks('room = ?', code);
+    this.sql.exec('INSERT OR REPLACE INTO bots(code, n, playing) VALUES (?, ?, ?)', code, bots, +playing);
+    if (!free && !bots) this.dropAsks('room = ?', code);
     const seated = this.sql.exec('SELECT id FROM users WHERE room = ?', code).toArray();
-    this.refresh(...seated.flatMap((r) => this.friendIds(r.id)));
+    this.refresh(...seated.flatMap((r) => [r.id, ...this.friendIds(r.id)]));
   }
 
   async decline(uid, room) {
     if (!this.one('SELECT 1 AS x FROM invites WHERE dst = ? AND room = ?', uid, room)) return;
     this.sql.exec('DELETE FROM invites WHERE dst = ? AND room = ?', uid, room);
-    await this.env.ROOM.get(this.env.ROOM.idFromName(room)).declined(uid);
+    await this.room(room).declined(uid);
     this.refresh(uid);
   }
 
@@ -318,10 +374,11 @@ export class Hub extends DurableObject {
     if (!u) return;
     if (u.room !== room) {
       this.sql.exec('UPDATE users SET room = ? WHERE id = ?', room, uid);
-      if (u.room) await this.env.ROOM.get(this.env.ROOM.idFromName(u.room)).drop(uid);
+      if (u.room) await this.room(u.room).drop(uid);
     }
     this.sql.exec('DELETE FROM invites WHERE dst = ? AND room = ?', uid, room);
     this.dropAsks('src = ? OR (dst = ? AND room <> ?)', uid, uid, room);
+    await this.unwait(uid);
     this.refresh(uid, ...this.friendIds(uid));
   }
 
@@ -338,8 +395,12 @@ export class Hub extends DurableObject {
     this.sql.exec('UPDATE users SET room = NULL WHERE room = ?', room);
     this.sql.exec('DELETE FROM invites WHERE room = ?', room);
     this.sql.exec('DELETE FROM tables WHERE code = ?', room);
+    this.sql.exec('DELETE FROM bots WHERE code = ?', room);
+    const waiting = this.sql.exec('SELECT id FROM waits WHERE room = ?', room).toArray().map((r) => r.id);
+    this.sql.exec('DELETE FROM waits WHERE room = ?', room);
+    for (const id of waiting) this.push(id, { t: 'note', text: 'The table you were waiting for has closed.' });
     this.dropAsks('room = ?', room);
-    this.refresh(...uids, ...guests);
+    this.refresh(...uids, ...guests, ...waiting);
   }
 
   webSocketClose(ws) { this.gone(ws); }

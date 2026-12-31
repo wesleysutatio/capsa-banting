@@ -1,6 +1,6 @@
 // A singleplayer table. It speaks the same messages as the online one,
 // so the table screen does not need to know the difference.
-import { chooseMove } from '../shared/bots.js';
+import { BOT_NAMES, chooseMove } from '../shared/bots.js';
 import { cleanRules } from '../shared/engine.js';
 import {
   DEAL_MS, eventMs, matchView, newMatch, pass, play,
@@ -8,7 +8,6 @@ import {
 import { AVATARS } from './art.js';
 import { store } from './store.js';
 
-const NAMES = ['Sari', 'Joko', 'Putri', 'Bagus', 'Wulan', 'Tono'];
 const pick = (a) => a.splice(Math.floor(Math.random() * a.length), 1)[0];
 
 export class LocalTable {
@@ -16,7 +15,7 @@ export class LocalTable {
     this.message = message;
     if (saved) Object.assign(this, saved);
     else {
-      const names = [...NAMES];
+      const names = [...BOT_NAMES];
       const looks = AVATARS.filter((a) => a !== me.avatar);
       Object.assign(this, {
         n, rules: cleanRules(rules), pending: null, match: null, last: null, phase: 'lobby',

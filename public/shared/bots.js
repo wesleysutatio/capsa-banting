@@ -6,6 +6,9 @@ import {
 } from './engine.js';
 import { activeSeats, canPass, legalPlays, pass, play } from './match.js';
 
+export const LEVELS = ['easy', 'medium', 'hard', 'insane'];
+export const BOT_NAMES = ['Sari', 'Joko', 'Putri', 'Bagus', 'Wulan', 'Tono'];
+
 // Returns the cards to play, or null to pass.
 export function chooseMove(m, seat, level, opts = {}) {
   const all = legalPlays(m, seat);

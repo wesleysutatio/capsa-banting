@@ -6,7 +6,7 @@ import { legalPlays, whyNot } from '../shared/match.js';
 import { avatar, cardEl, cardLabel, icon, kawung } from './art.js';
 import { sfx } from './audio.js';
 import * as fx from './fx.js';
-import { chatPanel, ruleChanges, ruleChips, rulesForm, soundPanel } from './panels.js';
+import { LEVELS, chatPanel, ruleChanges, ruleChips, rulesForm, soundPanel } from './panels.js';
 import { store } from './store.js';
 import {
   $, $$, ask, calm, el, esc, modal, onResize, sleep, toStage, toast, view,
@@ -17,9 +17,9 @@ const SHORT = { [T.TRIPLE]: 'Three of a Kind' };
 const typeName = (t) => SHORT[t] || TYPE_NAMES[t];
 
 export class TableScreen {
-  constructor({ solo, exit, addFriend, uninvite, shareLink }) {
+  constructor({ solo, exit, addFriend, changed, uninvite, shareLink }) {
     Object.assign(this, {
-      solo, exit, addFriend, uninvite, shareLink, st: null, queue: [], busy: false, lines: [], unread: false,
+      solo, exit, addFriend, changed, uninvite, shareLink, st: null, queue: [], busy: false, lines: [], unread: false,
       order: [], groups: null, sort: store.read('sort', 'rank'), picked: new Set(), cards: new Map(), pile: [], step: null,
     });
     this.el = el(`<div class="tbl">
@@ -77,7 +77,7 @@ export class TableScreen {
     // Pressing anywhere except a button or a card lets go of the selected cards.
     // (pointerup, because iPhones do not send clicks for empty areas)
     this.away = (e) => {
-      if (e.button || !this.picked.size || e.target.closest?.('button, input, .hand, .chat, .veil')) return;
+      if (e.button || !this.picked.size || e.target.closest?.('button, input, .hand, .chat, .veil, .knock')) return;
       this.deselect();
     };
     window.addEventListener('pointerup', this.away);
@@ -221,6 +221,7 @@ export class TableScreen {
     this.results();
     this.place();
     this.controls();
+    this.changed?.();
   }
 
   // ---------------------------------------------------------------- watching after you finish
@@ -322,14 +323,14 @@ export class TableScreen {
       if (!s) {
         const g = guests.shift();
         return `<div class="seat ${pos} empty">${g ? `<span class="av wait"><span class="face">${avatar(g.avatar)}</span>${g.by === myId || st.host ? `<button class="kick" data-uninvite="${g.id}" aria-label="Cancel the invitation for ${esc(g.name)}">${icon('close')}</button>` : ''}</span><span class="nm">${esc(g.name)} <em>invited</em></span>`
-          : `<button class="plus" aria-label="Add a friend">${icon('plus')}</button><span class="nm">Add friend</span>`}</div>`;
+          : `<button class="plus" aria-label="${st.host ? 'Add a friend or a bot' : 'Add a friend'}">${icon('plus')}</button><span class="nm">${st.host ? 'Friend or bot' : 'Add friend'}</span>`}</div>`;
       }
       const place = m ? m.places.indexOf(i) : -1;
       const c = m?.counts[i];
-      const sees = place >= 0 && m.rules.reveal && !m.over && !this.solo && !s.ai && i !== st.me;
+      const sees = place >= 0 && m.rules.reveal && !m.over && !this.solo && !s.ai && !s.bot && i !== st.me;
       const tag = place >= 0 ? `<span class="tag gold"${sees ? ' title="Can see the remaining cards"' : ''}>${PLACE[place]}${sees ? icon('eye') : ''}</span>` : '<span class="tag pz">PASS</span>';
       const host = !m && i === st.hostSeat ? ' (host)' : '';
-      const wait = !m && !s.ready ? '<span class="tag on">Deciding</span>' : !s.online && !s.ai ? '<span class="tag on">Offline</span>' : '';
+      const wait = !m && s.bot && !this.solo ? `<span class="tag on">${LEVELS.find((l) => l[0] === s.bot)?.[1]}</span>` : !m && !s.ready ? '<span class="tag on">Deciding</span>' : !s.online && !s.ai ? '<span class="tag on">Offline</span>' : '';
       return `<div class="seat ${pos}${m?.passed[i] ? ' passed' : ''}${place >= 0 ? ' done' : ''}${s.online ? '' : ' away'}" data-seat="${i}">
         <span class="av">${this.ring()}<span class="face">${avatar(s.avatar)}</span>${c ? `<b class="cnt${c <= 2 ? ' few' : ''}">${c}</b>` : ''}${s.ai ? '<b class="ai">AI</b>' : ''}
         ${st.host && !m && i !== st.me && !this.solo ? `<button class="kick" data-kick="${i}" aria-label="Remove ${esc(s.name)}">${icon('close')}</button>` : ''}</span>
@@ -396,6 +397,7 @@ export class TableScreen {
 
   async kick(seat) {
     const s = this.st.seats[seat];
+    if (s?.bot) { this.ctrl.send({ t: 'kick', seat }); return; } // one tap brings a bot back
     if (s && await ask(`Remove ${s.name}?`, 'They will leave the table and the seat opens up again.', 'Remove')) this.ctrl.send({ t: 'kick', seat });
   }
 
@@ -466,7 +468,7 @@ export class TableScreen {
     }
     const lab = g.pileY + g.pw * 1.42 + 12;
     px(u.label, { top: lab });
-    px(u.middle, { top: land ? (this.st.match ? g.pileY + 14 : 100 + big * 0.3) : (this.st.match ? g.pileY + 20 : g.wood[1] + 150), left: land ? (this.watching ? W / 2 - 128 : 130) : 24, right: land ? (this.watching ? W / 2 - 128 : 130) : 24 });
+    px(u.middle, { top: land ? (this.st.match ? g.pileY + 14 : 100 + big * 0.3) : (this.st.match ? g.pileY + 20 : g.wood[1] + 170), left: land ? (this.watching ? W / 2 - 128 : 130) : 24, right: land ? (this.watching ? W / 2 - 128 : 130) : 24 });
     px(u.combos, land ? { left: 140, right: 206, top: g.rowY } : { left: 0, right: 0, top: g.rowY });
     px(u.sort, land ? { right: 9, left: 'auto', top: g.rowY + 1 } : { left: 12, right: 'auto', top: g.rowY + 41 });
     px(u.reset, land ? { right: 172, left: 'auto', top: g.rowY + 1 } : { left: 186, right: 'auto', top: g.rowY + 41 });
@@ -894,7 +896,7 @@ export class TableScreen {
     }
     const who = this.st.seats[m.turn];
     const slow = performance.now() - this.turnAt > 6000;
-    const show = !this.solo && !this.st.rules.timer && slow && m.turn !== m.me && who.online && !who.ai;
+    const show = !this.solo && !this.st.rules.timer && slow && m.turn !== m.me && who.online && !who.ai && !who.bot;
     if (this.ui.nudge.hidden === show) { this.ui.nudge.hidden = !show; this.placeNudge(); }
   }
 
@@ -1083,7 +1085,7 @@ export class TableScreen {
     const mine = last.places.findIndex((p) => p.id === st.seats[st.me].id);
     const change = ruleChanges(last.rules, st.rules, this.solo);
     const text = change.length ? `Rule change for the next game: <b>${change.join(', ')}</b>`
-      : this.solo ? '' : `${st.seats.filter((s) => s?.ready).length} of ${st.n} want another round`;
+      : this.solo || st.seats.filter((s) => !s?.bot).length < 2 ? '' : `${st.seats.filter((s) => s?.ready && !s.bot).length} of ${st.seats.filter((s) => !s?.bot).length} want another round`;
     if (this.shown === last.id) { $('.sub', u.over).innerHTML = text; return; }
     this.shown = last.id;
     this.el.classList.add('ended');

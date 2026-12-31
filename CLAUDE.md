@@ -7,6 +7,8 @@ This repository is public: never commit secrets.
 - All rules live in `public/shared` and must stay free of browser and server APIs, because both use them.
 - The server never sends a player anyone else's cards. Keep it that way (`matchView`). The one exception: with "Show Opponent Remaining Cards" (`reveal`) on, a player who has finished gets the open hands of the others. Players still in the match never do.
 - `public/js/local.js` sends the same messages as `src/room.js`, so change both together.
+- Multiplayer bots are seats in `src/room.js` with a negative `id` and `bot: <level>`. `ai` means something else: a bot plays for a person who is gone (always Insane).
+- Friends can claim a bot's seat during a match (`next` in the Room, `waits` in the Hub). The swap happens in `after()` when the match is over.
 - When a cached file in `public/audio`, `public/fonts` or `public/icons` changes, raise `CACHE` in `public/sw.js`.
 
 ## Rules that are easy to get wrong
