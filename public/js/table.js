@@ -38,16 +38,17 @@ export class TableScreen {
       <button class="btn red pass" data-quiet>PASS</button><button class="btn play" data-quiet>PLAY</button>
       <div class="over"></div>
       <div class="bar"><button class="ico exit" aria-label="Leave the table">${icon('exit')}</button><button class="ico rulesb" aria-label="Rule settings" hidden>${icon('rules')}</button><i></i>
-        <button class="ico chatb" aria-label="Chat" ${solo ? 'hidden' : ''}>${icon('chat')}</button><button class="ico soundb" aria-label="Sound">${icon('sound')}</button></div>
+        <button class="newb" hidden>${icon('fresh')}New Game</button><button class="ico chatb" aria-label="Chat" ${solo ? 'hidden' : ''}>${icon('chat')}</button><button class="ico soundb" aria-label="Sound">${icon('sound')}</button></div>
       <div class="offline" hidden>Reconnecting...</div>
     </div>`);
     const q = (s) => $(s, this.el);
-    this.ui = Object.fromEntries(['seats', 'pile', 'label', 'middle', 'low', 'nudge', 'combos', 'sort', 'reset', 'peeks', 'watch', 'glow', 'turnpill', 'hand', 'self', 'picked', 'pass', 'play', 'over', 'exit', 'rulesb', 'chatb', 'soundb', 'offline', 'wood']
+    this.ui = Object.fromEntries(['seats', 'pile', 'label', 'middle', 'low', 'nudge', 'combos', 'sort', 'reset', 'peeks', 'watch', 'glow', 'turnpill', 'hand', 'self', 'picked', 'pass', 'play', 'over', 'exit', 'rulesb', 'newb', 'chatb', 'soundb', 'offline', 'wood']
       .map((k) => [k, q('.' + k)]));
     fx.mount(this.el);
     const u = this.ui;
     u.exit.onclick = () => this.leave();
     u.rulesb.onclick = () => this.openRules();
+    u.newb.onclick = () => this.newGame();
     u.soundb.onclick = soundPanel;
     u.chatb.onclick = () => this.toggleChat();
     u.pass.onclick = () => this.act('pass');
@@ -182,6 +183,7 @@ export class TableScreen {
     const { match } = st;
     this.el.dataset.phase = st.phase;
     this.el.classList.toggle('playing', !!match);
+    this.ui.newb.hidden = !(this.solo && match && !match.over);
     this.ui.rulesb.hidden = !(st.host && (match || (st.last && !this.solo)));
     // The table makes room for the open hands, so the seats glide to their new spots.
     const open = match?.open || (match?.over && this.open.size ? match.leftover : null);
@@ -443,6 +445,12 @@ export class TableScreen {
       const bottom = this.st.match ? g.rowY - 14 : H - 70;
       g.wood = [12, top, 12, H - bottom];
       g.pileY = top + 118 + Math.max(0, bottom - top - 118 - 40 - g.pw * 1.42 - 56) * 0.5;
+      // Room for the label above the "2 is the lowest card" strip, which sits above "Your turn".
+      const most = () => bottom - 81 - 48 - g.pw * 1.42;
+      if (this.st.match?.low && g.pileY > most()) {
+        g.pw *= 0.84; // short screen: smaller cards, clear of the names at the sides
+        g.pileY = most();
+      }
     }
     if (!land && this.watching) {
       // Upright, the open hands get a lane each and the pile moves to the lower half.
@@ -479,7 +487,7 @@ export class TableScreen {
     u.self.classList.toggle('mini', !land);
     px(u.pass, land ? { left: 20, bottom: 14, width: 110, top: 'auto' } : { left: 14, bottom: 14, width: 118, top: 'auto' });
     px(u.play, land ? { right: 20, bottom: 14, width: 110 } : { right: 14, bottom: 14, width: W - 160 });
-    px(u.low, land ? { left: 92, top: 9, right: 'auto', transform: 'none' } : { left: '50%', top: g.wood[1] + (H - g.wood[3] - g.wood[1]) - 56, transform: 'translateX(-50%)' });
+    px(u.low, land ? { left: 92, top: 9, right: 'auto', transform: 'none' } : { left: '50%', top: g.wood[1] + (H - g.wood[3] - g.wood[1]) - (this.watching ? 56 : 81), transform: 'translateX(-50%)' });
     this.placeNudge();
     this.placeOpen();
     this.placePile();
@@ -1019,6 +1027,10 @@ export class TableScreen {
     const hidden = structuredClone(st);
     hidden.events = [];
     this.results(true);
+    this.stopClock(); // after New Game, the old match is still on the screen
+    this.legal = null;
+    this.ui.picked.textContent = '';
+    this.el.classList.remove('active', 'myturn', 'stuck');
     this.st = st;
     this.picked.clear();
     this.step = null;
@@ -1124,13 +1136,42 @@ export class TableScreen {
     }));
   }
 
+  // Singleplayer: drop this match and deal a new one, with the same bots.
+  async newGame() {
+    const text = "This match ends here and won't count in your History. You keep the same rules and bots.";
+    if (!await ask('Start a new game?', text, 'New Game', 'Keep playing')) return;
+    if (this.gone || this.st.phase !== 'playing') return; // it ended in the meantime
+    this.queue.length = 0;
+    this.ctrl.send({ t: 'skip' });
+  }
+
+  // Singleplayer: resolves to 'save', 'drop' or false to keep playing. The match is always saved
+  // while you play (LocalTable.emit), so closing the page needs no question.
+  askSave() {
+    return new Promise((done) => {
+      const m = modal(`<h2>Save this match?</h2><p>Save it to continue later from the home screen. If you don't save, it is gone and won't count in your History.</p>
+        <div class="row two"><button class="ghost" data-go="drop">Don't Save</button><button class="btn" data-go="save">Save</button></div><button class="text stay">Keep playing</button>`,
+      { cls: 'small', onClose: () => done(false) });
+      m.el.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-go], .stay');
+        if (!b) return;
+        done(b.dataset.go || false);
+        m.close();
+      });
+    });
+  }
+
   async leave(sure) {
-    const playing = this.st?.phase === 'playing' && !this.st.match.places.includes(this.st.me);
-    if (playing && !sure) {
-      const text = this.solo ? 'Your match is saved. You can continue it from the home screen.' : 'A bot will play your cards for the rest of this match.';
-      if (!await ask('Leave the table?', text, 'Leave', 'Keep playing')) return;
+    const playing = this.st?.phase === 'playing';
+    if (this.solo) {
+      const go = playing ? await this.askSave() : 'drop';
+      if (!go || this.gone) return;
+      if (go === 'drop') this.ctrl.send({ t: 'leave' });
+    } else {
+      if (playing && !sure && !this.st.match.places.includes(this.st.me)
+        && !await ask('Leave the table?', 'A bot will play your cards for the rest of this match.', 'Leave', 'Keep playing')) return;
+      this.ctrl.send({ t: 'leave' });
     }
-    if (this.solo) { if (this.st?.phase !== 'playing') store.write('solo', null); } else this.ctrl.send({ t: 'leave' });
     this.exit(true);
   }
 }

@@ -81,6 +81,7 @@ const ICONS = {
   chat: '<path d="M4 5h16v11H10l-5 4v-4H4z"/>',
   sound: '<path d="M9 18V5l11-2v13"/><circle cx="6.500" cy="18" r="2.500"/><circle cx="17.500" cy="16" r="2.500"/>',
   reset: '<path d="M4 5v6h6"/><path d="M5 11a8 8 0 1 1-.500 5"/>',
+  fresh: '<rect x="3.500" y="6.500" width="10.500" height="14" rx="2.200"/><path d="M8 3.500h9.300a2.200 2.200 0 0 1 2.200 2.200V17"/><path d="M8.750 11v5M6.250 13.500h5"/>',
   back: '<path d="M15 4l-8 8 8 8"/>',
   exit: '<path d="M10 4H5v16h5M9 12h11M16 8l4 4-4 4"/>',
   close: '<path d="M5 5l14 14M19 5L5 19"/>',

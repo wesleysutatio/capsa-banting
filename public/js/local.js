@@ -107,6 +107,7 @@ export class LocalTable {
       if (msg.t === 'play') this.after(play(this.match, 0, msg.cards));
       else if (msg.t === 'pass') this.after(pass(this.match, 0));
       else if (msg.t === 'again') this.deal();
+      else if (msg.t === 'skip') { clearTimeout(this.timer); this.deal(); } // leaves the running match unfinished
       else if (msg.t === 'rules') {
         if (this.phase === 'playing') this.pending = cleanRules(msg.rules); else this.rules = cleanRules(msg.rules);
         this.emit([]);
